@@ -1,20 +1,24 @@
 // Output: console, JSON, GitHub annotations and step summary.
 import { appendFileSync } from 'node:fs'
 
-const ORDER = { error: 0, warning: 1 }
+const ORDER = { error: 0, warning: 1, info: 2 }
 export function sortFindings (fs) {
   return [...fs].sort((a, b) => (ORDER[a.level] - ORDER[b.level]) || ((a.ratio ?? 99) - (b.ratio ?? 99)) || String(a.rule).localeCompare(b.rule))
 }
 
 export function counts (fs) {
   const c = { error: 0, warning: 0, byRule: {}, byScheme: {} }
+  let info = 0
   for (const f of fs) {
-    c[f.level]++
+    if (f.level === 'info') info++
+    else c[f.level] = (c[f.level] || 0) + 1
     c.byRule[f.rule] = (c.byRule[f.rule] || 0) + 1
     const s = f.scheme ? `${f.scheme}/${f.mode}` : '(paint)'
     c.byScheme[s] ??= { error: 0, warning: 0 }
-    c.byScheme[s][f.level]++
+    if (f.level === 'info') c.byScheme[s].info = (c.byScheme[s].info || 0) + 1
+    else c.byScheme[s][f.level] = (c.byScheme[s][f.level] || 0) + 1
   }
+  if (info) c.info = info
   return c
 }
 
@@ -22,7 +26,7 @@ const where = (f) => [f.schemes?.length > 1 ? `${f.schemes.length} schemes` : f.
 const colors = (f) => f.fg || f.bg ? `${f.fg ?? '?'} on ${f.bg ?? '?'}` : ''
 export function line (f) {
   const bits = [colors(f), f.ratio != null && `${f.ratio}:1${f.required ? (f.ratio < f.required ? ` < ${f.required}:1` : ` (min ${f.required}:1)`) : ''}`, f.suggestion && `try ${f.suggestion}`, f.apca != null && `APCA Lc ${f.apca}`].filter(Boolean)
-  return `${f.level === 'error' ? 'error' : 'warn '} ${f.rule} ${where(f)} ${f.selector ?? ''}${bits.length ? ' | ' + bits.join(', ') : ''}\n        ${f.message}`
+  return `${f.level === 'error' ? 'error' : f.level === 'info' ? 'info ' : 'warn '} ${f.rule} ${where(f)} ${f.selector ?? ''}${bits.length ? ' | ' + bits.join(', ') : ''}\n        ${f.message}`
 }
 
 /** One info line per exempted finding: "exempted: <rule> <scheme> <selector> <fg> on <bg> until <date> (<id>: reason)". */
@@ -134,3 +138,5 @@ export function writeSummary (md, file = process.env.GITHUB_STEP_SUMMARY) { if (
 export function suppressedCounts (sup = []) {
   return Object.fromEntries(exemptedGroups(sup).map((g) => [g.id, { count: g.findings.length, ...counts(g.findings), expires: g.expires, reason: g.reason }]))
 }
+
+

@@ -8,6 +8,7 @@ import { readManifest, schemeRuns, checkPaint } from './paint.js'
 import { analyze, analyzeFocus, analyzeHover, axeFindings, TOKENS } from './analyze.js'
 import { probe, focusables, snapshot } from './probe.js'
 import { normalizeSuppressions, applySuppressions, suppressionWarnings, inlineIgnores } from './suppress.js'
+import { resolveEngine, buildSnapshot, buildPaintSnapshot, evaluateSnapshots } from './view-check.js'
 
 const require = createRequire(import.meta.url)
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ico': 'image/x-icon', '.jpg': 'image/jpeg' }
@@ -179,7 +180,7 @@ export async function run (target, cfg, log = () => {}) {
       const p = scope.progress
       if (!cfg.budgetMs || !p || !p.audited.length) return reject(expired)
       scope.closed = true
-      resolve(finish(p.findings.slice(), p.meta, tally(scope), cfg, { stopReason: 'deadline' }))
+      resolve(finish(p.findings.slice(), p.meta, tally(scope), cfg, { stopReason: 'deadline', ...viewCheckExtra(scope, cfg, p.meta) }))
     }, ms)
   })
   try {
@@ -217,6 +218,14 @@ async function audit (target, cfg, log, scope) {
   if (scope.closed) { await browser.close(); throw new Error('contrast-check: audit deadline expired during browser launch') }
   const states = resolveStates(cfg.states)
   const findings = []; const meta = { pages, schemes: [], paints: [], states: states.map((s) => s.name), base: isUrl ? base : target }
+  const { engine, viewCheck } = resolveEngine(cfg)
+  meta.engine = engine
+  const snapshots = []
+  const paintFindings = []
+  scope.engine = engine
+  scope.viewCheck = viewCheck
+  scope.snapshots = snapshots
+  scope.paintFindings = paintFindings
   {
     // Paint discovery and manifest from the first page.
     const ctx0 = await browser.newContext()
@@ -232,7 +241,15 @@ async function audit (target, cfg, log, scope) {
     if (cfg.schemes.length) runs = runs.filter((r) => cfg.schemes.includes(r.id))
     meta.schemes = runs.map((r) => `${r.id}/${r.mode}`)
     meta.paints = paints.map((p) => p.file)
-    for (const p of paints) findings.push(...(await checkPaint(p.css, p.file, cfg)).filter((f) => !cfg.ignore.rules.includes(f.rule)))
+    for (const p of paints) {
+      const pf = (await checkPaint(p.css, p.file, cfg)).filter((f) => !cfg.ignore.rules.includes(f.rule))
+      // near-identical-colors is evaluated by view-check when that engine is on, so we can
+      // report whether the web profile's broken-tier placement is too strict for paints.
+      if (engine === 'view-check') {
+        paintFindings.push(...pf.filter((f) => f.rule === 'near-identical-colors'))
+        findings.push(...pf.filter((f) => f.rule !== 'near-identical-colors'))
+      } else findings.push(...pf)
+    }
 
     const contexts = []
     for (const r of runs) {
@@ -254,7 +271,7 @@ async function audit (target, cfg, log, scope) {
         if (Date.now() - scope.started + estimate > cfg.budgetMs) break
       }
       const t0 = Date.now()
-      const pageFindings = []
+      const pageFindings = []; const pageSnapshots = []
       for (const { r, page } of contexts) {
         const url = withQuery(`${base}/${pg}`, r, 'scheme')
         const ctx = { page: '/' + pg, scheme: r.id, mode: r.mode, file: dir ? path.relative(process.cwd(), path.join(dir, pg.split('?')[0])) : url }
@@ -263,13 +280,11 @@ async function audit (target, cfg, log, scope) {
         if (r.query && state.scheme !== r.id) { pageFindings.push({ ...ctx, level: 'warning', rule: 'scheme-not-applied', selector: 'html', message: `?scheme=${r.id} did not apply (data-scheme is ${state.scheme})` }); continue }
         await page.addScriptTag({ content: axeSource })
         const axeRes = await page.evaluate(async () => (await window.axe.run(document, { runOnly: ['color-contrast'], resultTypes: ['violations'] })).violations)
-        const ax = axeFindings(axeRes, ctx, cfg).filter((f) => !cfg.ignore.selectors.some((s) => f.selector.includes(s)))
         const axeSel = new Set()
         for (const v of axeRes) for (const n of v.nodes) axeSel.add(n.target.join(' '))
         const m = await page.evaluate(probe, { maxText: cfg.maxText, ignoreSelectors: cfg.ignore.selectors, tokens: TOKENS })
-        const pf = analyze(m, { ...ctx, axeSelectors: axeSel }, cfg)
         // Focus: one Tab so Chrome treats focus as keyboard focus, then each focusable.
-        const fs = []
+        const focusRows = []; const hoverRows = []; const fs = []
         if (cfg.maxFocus > 0 && !contentOnly) {
           const ids = await page.evaluate(focusables, { max: cfg.maxFocus, ignoreSelectors: cfg.ignore.selectors })
           await page.keyboard.press('Tab')
@@ -279,7 +294,10 @@ async function audit (target, cfg, log, scope) {
             await page.evaluate((i) => document.querySelector(`[data-cc-focus="${i}"]`)?.focus(), i)
             await page.keyboard.press('Shift'); await sleep(30)
             const foc = await page.evaluate(snapshot, i)
-            if (rest && foc && foc.focused) { const f = analyzeFocus(rest, foc, ctx, cfg); if (f) fs.push(f) }
+            if (rest && foc && foc.focused) {
+              focusRows.push({ rest, foc })
+              if (engine !== 'view-check') { const f = analyzeFocus(rest, foc, ctx, cfg); if (f) fs.push(f) }
+            }
           }
           await page.evaluate(() => document.activeElement && document.activeElement.blur())
           for (const i of ids.slice(0, cfg.maxHover)) {
@@ -290,14 +308,48 @@ async function audit (target, cfg, log, scope) {
             await sleep(250) // transitions
             const hov = await page.evaluate(snapshot, i)
             await page.mouse.move(0, 0); await sleep(30)
-            const f = hov && analyzeHover(rest, hov, ctx, cfg)
-            if (f) fs.push(f)
+            if (hov) {
+              hoverRows.push({ rest, hov })
+              if (engine !== 'view-check') { const f = analyzeHover(rest, hov, ctx, cfg); if (f) fs.push(f) }
+            }
           }
         }
-        const pageFs = [...ax, ...pf, ...fs].filter((f) => !cfg.ignore.rules.includes(f.rule))
-        // Inline opt-out: data-contrast-check-ignore="rule1 rule2" on the element or an ancestor (empty = every rule).
-        const marks = await page.evaluate((sels) => sels.map((s) => { try { const h = s && document.querySelector(s)?.closest('[data-contrast-check-ignore]'); return h ? h.getAttribute('data-contrast-check-ignore') : null } catch { return null } }), pageFs.map((f) => f.selector))
-        pageFs.forEach((f, i) => pageFindings.push({ ...f, file: ctx.file, ...(marks[i] != null && inlineIgnores(marks[i], f.rule) ? { suppressedBy: 'inline', suppressReason: `data-contrast-check-ignore="${marks[i]}"` } : {}) }))
+        const themeToggle = await page.evaluate(() => !!(document.querySelector('header [data-scheme-toggle], header .theme-toggle, .valentus-theme-toggle, [data-theme-toggle], button[data-toggle="theme"], [aria-label*="theme" i], [title*="dark mode" i]'))).catch(() => null)
+        const inlineList = await page.evaluate(() => [...document.querySelectorAll('[data-contrast-check-ignore],[data-view-check-ignore]')].map((el) => {
+          const rules = (el.getAttribute('data-contrast-check-ignore') ?? el.getAttribute('data-view-check-ignore') ?? '').trim()
+          const reason = el.getAttribute('data-contrast-check-reason') || el.getAttribute('data-view-check-reason') || `data-contrast-check-ignore="${rules}"`
+          const sel = (node) => {
+            const parts = []
+            for (let e = node; e && e.nodeType === 1 && parts.length < 4; e = e.parentElement) {
+              if (e.id) { parts.unshift('#' + CSS.escape(e.id)); break }
+              let p = e.localName
+              const cls = [...e.classList].filter((c) => !/^(is-|has-)/.test(c)).slice(0, 2)
+              if (cls.length) p += '.' + cls.map((c) => CSS.escape(c)).join('.')
+              parts.unshift(p)
+              if (e === document.body) break
+            }
+            return parts.join(' > ')
+          }
+          const tag = el.localName
+          const withClass = el.classList.length ? tag + '.' + [...el.classList].slice(0, 2).join('.') : tag
+          const selectors = [sel(el), tag, withClass, el.id ? '#' + CSS.escape(el.id) : null].filter(Boolean)
+          return { selector: sel(el), selectors, rules: rules ? rules.split(/\s+/).filter(Boolean) : ['*'], reason }
+        })).catch(() => [])
+        if (engine === 'view-check') {
+          pageSnapshots.push(buildSnapshot({
+            ctx, measurements: m, axeRes, focusRows, hoverRows, inlineIgnores: inlineList,
+            declaredSchemes: [...new Set(runs.map((x) => x.id))],
+            hasHeaderThemeToggle: themeToggle || undefined,
+            viewport: { width: 1280, height: 900 },
+          }))
+        } else {
+          const ax = axeFindings(axeRes, ctx, cfg).filter((f) => !cfg.ignore.selectors.some((s) => f.selector.includes(s)))
+          const pf = analyze(m, { ...ctx, axeSelectors: axeSel }, cfg)
+          const pageFs = [...ax, ...pf, ...fs].filter((f) => !cfg.ignore.rules.includes(f.rule))
+          // Inline opt-out: data-contrast-check-ignore="rule1 rule2" on the element or an ancestor (empty = every rule).
+          const marks = await page.evaluate((sels) => sels.map((s) => { try { const h = s && document.querySelector(s)?.closest('[data-contrast-check-ignore]'); return h ? h.getAttribute('data-contrast-check-ignore') : null } catch { return null } }), pageFs.map((f) => f.selector))
+          pageFs.forEach((f, i) => pageFindings.push({ ...f, file: ctx.file, ...(marks[i] != null && inlineIgnores(marks[i], f.rule) ? { suppressedBy: 'inline', suppressReason: `data-contrast-check-ignore="${marks[i]}"` } : {}) }))
+        }
         for (const s of contentOnly ? [] : states) {
           if (s.pages && !s.pages.map(globToRegExp).some((re) => re.test(pg))) continue
           const sctx = { ...ctx, state: s.name }
@@ -308,18 +360,47 @@ async function audit (target, cfg, log, scope) {
           const sAxe = await page.evaluate(async () => (await window.axe.run(document, { runOnly: ['color-contrast'], resultTypes: ['violations'] })).violations)
           const sSel = new Set(); for (const v of sAxe) for (const n of v.nodes) sSel.add(n.target.join(' '))
           const sm = await page.evaluate(probe, { maxText: cfg.maxText, ignoreSelectors: cfg.ignore.selectors, tokens: TOKENS })
-          const sFs = [...axeFindings(sAxe, sctx, cfg).filter((f) => !cfg.ignore.selectors.some((x) => f.selector.includes(x))), ...analyze(sm, { ...sctx, axeSelectors: sSel }, cfg)].filter((f) => !cfg.ignore.rules.includes(f.rule))
-          sFs.forEach((f) => pageFindings.push({ ...f, state: s.name, file: ctx.file }))
+          if (engine === 'view-check') {
+            const sInline = await page.evaluate(() => [...document.querySelectorAll('[data-contrast-check-ignore],[data-view-check-ignore]')].map((el) => {
+              const rules = (el.getAttribute('data-contrast-check-ignore') ?? el.getAttribute('data-view-check-ignore') ?? '').trim()
+              const reason = el.getAttribute('data-contrast-check-reason') || el.getAttribute('data-view-check-reason') || `data-contrast-check-ignore="${rules}"`
+              const sel = (node) => {
+            const parts = []
+            for (let e = node; e && e.nodeType === 1 && parts.length < 4; e = e.parentElement) {
+              if (e.id) { parts.unshift('#' + CSS.escape(e.id)); break }
+              let p = e.localName
+              const cls = [...e.classList].filter((c) => !/^(is-|has-)/.test(c)).slice(0, 2)
+              if (cls.length) p += '.' + cls.map((c) => CSS.escape(c)).join('.')
+              parts.unshift(p)
+              if (e === document.body) break
+            }
+            return parts.join(' > ')
+          }
+          const tag = el.localName
+          const withClass = el.classList.length ? tag + '.' + [...el.classList].slice(0, 2).join('.') : tag
+          const selectors = [sel(el), tag, withClass, el.id ? '#' + CSS.escape(el.id) : null].filter(Boolean)
+          return { selector: sel(el), selectors, rules: rules ? rules.split(/\s+/).filter(Boolean) : ['*'], reason }
+            })).catch(() => [])
+            pageSnapshots.push(buildSnapshot({
+              ctx: sctx, measurements: sm, axeRes: sAxe, focusRows: [], hoverRows: [], inlineIgnores: sInline,
+              declaredSchemes: [...new Set(runs.map((x) => x.id))],
+              viewport: { width: 1280, height: 900 },
+            }))
+          } else {
+            const sFs = [...axeFindings(sAxe, sctx, cfg).filter((f) => !cfg.ignore.selectors.some((x) => f.selector.includes(x))), ...analyze(sm, { ...sctx, axeSelectors: sSel }, cfg)].filter((f) => !cfg.ignore.rules.includes(f.rule))
+            sFs.forEach((f) => pageFindings.push({ ...f, state: s.name, file: ctx.file }))
+          }
         }
       }
       if (scope.closed) break
       findings.push(...pageFindings)
+      snapshots.push(...pageSnapshots)
       progress.audited.push(pg)
       cost[kind] = Math.max(cost[kind], Date.now() - t0)
     }
     for (const { context } of contexts) await context.close()
   }
-  return finish(findings, meta, tally(scope), cfg)
+  return finish(findings, meta, tally(scope), cfg, viewCheckExtra(scope, cfg, meta))
 }
 
 /** Audited/pending bookkeeping; pending pages are left for the caller to carry over. */
@@ -329,12 +410,31 @@ function tally (scope) {
   return { audited: p.audited.slice(), pending: p.pages.filter((pg) => !done.has(pg)) }
 }
 
+function viewCheckExtra (scope, cfg, meta) {
+  if ((scope.engine || meta?.engine) !== 'view-check' || !scope.viewCheck) return {}
+  const snaps = (scope.snapshots || []).slice()
+  const paint = scope.paintFindings || []
+  if (paint.length) snaps.push(buildPaintSnapshot(paint, (meta?.paints || [])[0] || 'paint'))
+  const mapped = evaluateSnapshots(snaps, cfg, scope.viewCheck)
+  return { viewCheck: mapped }
+}
+
 function finish (findings, meta, { audited, pending }, cfg, extra = {}) {
   meta.audited = audited
   meta.pending = pending
   meta.incomplete = pending.length > 0
   if (meta.incomplete) meta.stopReason = extra.stopReason || 'budget'
   if (cfg.budgetMs) meta.budgetMs = cfg.budgetMs
+  if (extra.viewCheck) {
+    const mapped = extra.viewCheck
+    Object.assign(meta, mapped.meta || {})
+    return {
+      findings: dedupe(findings.concat(mapped.findings || [])),
+      suppressed: dedupe(mapped.suppressed || []),
+      suppressionWarnings: mapped.suppressionWarnings || [],
+      meta,
+    }
+  }
   const entries = normalizeSuppressions(cfg.suppress)
   const { kept, suppressed, used, expired } = applySuppressions(findings, entries)
   return { findings: dedupe(kept), suppressed: dedupe(suppressed), suppressionWarnings: suppressionWarnings(entries, used, expired), meta }
@@ -360,3 +460,5 @@ export function dedupe (findings) {
   }
   return [...map.values()]
 }
+
+

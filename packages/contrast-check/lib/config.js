@@ -26,6 +26,14 @@ export const DEFAULTS = Object.freeze({
   // Dynamic UI states checked after the static page: [{ name, pages?: [globs], steps: [{ click|fill|type|press|hover|waitFor|wait }] }].
   // Each state reloads the page, runs its steps, then runs axe + the probe again (no focus/hover pass).
   states: [],
+  // Policy engine: auto uses dev-centr/view-check when the binary is resolvable, else the built-in checker.
+  engine: 'auto',
+  viewCheckBin: '',
+  viewCheckProfiles: '',
+  exceptions: [], // native KDL --exceptions files (repeatable)
+  includeAdvisory: false, // pass --include-advisory to view-check
+  failScope: 'all', // 'dark-and-states' layers a light/default migration-guard waiver when the engine is view-check
+  strict: false, // pass --strict to view-check (quality findings block); also set when failOn is warning
 })
 
 const KEYS = new Set(Object.keys(DEFAULTS))
@@ -46,6 +54,8 @@ export function mergeConfig (...layers) {
   if (!Array.isArray(out.contentPages)) throw new Error('contrast-check: contentPages must be an array')
   if (!Array.isArray(out.suppress)) throw new Error('contrast-check: suppress must be an array')
   if (!Array.isArray(out.states)) throw new Error('contrast-check: states must be an array')
+  if (!Array.isArray(out.exceptions)) throw new Error('contrast-check: exceptions must be an array')
+  if (!['auto', 'view-check', 'builtin', 'built-in'].includes(String(out.engine))) throw new Error(`contrast-check: engine must be auto, view-check or builtin (got ${out.engine})`)
   for (const s of out.states) if (typeof s !== 'string' && (!s || typeof s.name !== 'string' || !Array.isArray(s.steps))) throw new Error('contrast-check: each state is a preset name or { name, steps: [...] }')
   for (const k of ['selectors', 'rules', 'pages']) if (!Array.isArray(out.ignore[k])) throw new Error(`contrast-check: ignore.${k} must be an array`)
   for (const [k, v] of Object.entries(out.thresholds)) if (typeof v !== 'number' || v < 1 || v > 21) throw new Error(`contrast-check: thresholds.${k} must be a ratio between 1 and 21`)
@@ -88,3 +98,5 @@ export async function loadConfig (file, cwd = process.cwd()) {
   }
   return { config: (await parseFile(f)) || {}, file: f }
 }
+
+

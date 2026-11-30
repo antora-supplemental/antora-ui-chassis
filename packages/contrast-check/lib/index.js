@@ -6,3 +6,4 @@ export { readManifest, schemeRuns, tokenBlocks, nearIdentical, checkPaint } from
 export { sortFindings, counts, totals, consoleReport, annotations, suppressionAnnotations, markdownSummary, writeSummary, exemptedReport, exemptedAnnotations, suppressedCounts } from './report.js'
 export { normalizeSuppressions, applySuppressions, suppressionWarnings, inlineIgnores, ruleMatches, RULE_ALIASES } from './suppress.js'
 export * as color from './color.js'
+export { resolveEngine, resolveViewCheck, suppressionsToKdl, buildSnapshot, mapReport, mapRule, mapLevel, invokeViewCheck, evaluateSnapshots, solidHex, LEGACY_LIGHT_KDL } from './view-check.js'

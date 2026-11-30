@@ -29,11 +29,19 @@ const HELP = `Usage: contrast-check <site-dir|url> [options]
   --show-suppressed   list suppressed findings with their reasons
   --exempted <mode>   exempted (suppressed) findings as info lines: summary (default), all, none
   --fail-on-stale     exit 1 when a suppression matched nothing or has expired
+  --engine <name>     auto (default: view-check if the binary is found, else builtin), view-check, or builtin
+  --view-check-bin <path>  view-check binary (default: VIEW_CHECK_BIN, or view-check on PATH)
+  --view-check-profiles <dir>  view-check profiles directory (default: VIEW_CHECK_PROFILES, or next to the binary)
+  --exceptions <file> native KDL waiver file for view-check (repeatable)
+  --include-advisory  include view-check advisory (info) findings in the report
+  --fail-scope <name> all (default) or dark-and-states (view-check layers a light/default migration-guard waiver)
   --quiet             only the totals line
-  -h, --help`
+  -h, --help
+
+The policy engine is auto: when a view-check binary is on PATH (or --view-check-bin / VIEW_CHECK_BIN is set), measurements are evaluated by dev-centr/view-check. When it is not, the built-in checker is used, so CI stays green until a published view-check release is installed. --engine builtin forces the built-in checker; --engine view-check fails if the binary is missing.`
 
 function parse (argv) {
-  const o = { paints: [], suppress: [] }
+  const o = { paints: [], suppress: [], exceptions: [] }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]; const next = () => { const v = argv[++i]; if (v === undefined) throw new Error(`${a} needs a value`); return v }
     if (a === '-h' || a === '--help') o.help = true
@@ -62,6 +70,17 @@ function parse (argv) {
     else if (a === '--exempted') o.exempted = next()
     else if (a.startsWith('--exempted=')) o.exempted = a.slice(11)
     else if (a === '--fail-on-stale') o.failOnStale = true
+    else if (a === '--engine') o.engine = next()
+    else if (a.startsWith('--engine=')) o.engine = a.slice(9)
+    else if (a === '--view-check-bin') o.viewCheckBin = next()
+    else if (a.startsWith('--view-check-bin=')) o.viewCheckBin = a.slice(17)
+    else if (a === '--view-check-profiles') o.viewCheckProfiles = next()
+    else if (a.startsWith('--view-check-profiles=')) o.viewCheckProfiles = a.slice(22)
+    else if (a === '--exceptions') o.exceptions.push(next())
+    else if (a.startsWith('--exceptions=')) o.exceptions.push(a.slice(13))
+    else if (a === '--include-advisory' || a === '--advisory') o.includeAdvisory = true
+    else if (a === '--fail-scope') o.failScope = next()
+    else if (a.startsWith('--fail-scope=')) o.failScope = a.slice(13)
     else if (a.startsWith('-')) throw new Error(`unknown option ${a}`)
     else if (!o.target) o.target = a
     else throw new Error(`unexpected argument ${a}`)
@@ -80,8 +99,18 @@ try {
   let failOn = o.failOn || (o.strict ? 'warning' : null) || fileCfg.failOn || (fileCfg.strict ? 'warning' : 'error')
   delete fileCfg.strict; delete fileCfg.failOn
   if (!['error', 'warning', 'none'].includes(failOn)) throw new Error(`--fail-on must be error, warning or none (got ${failOn})`)
-  for (const f of o.suppress) cli.suppress = [...(cli.suppress || fileCfg.suppress || []), ...(await loadSuppressFile(f))]
+  for (const f of o.suppress) {
+    if (/\.kdl$/i.test(f)) o.exceptions.push(f)
+    else cli.suppress = [...(cli.suppress || fileCfg.suppress || []), ...(await loadSuppressFile(f))]
+  }
+  if (o.exceptions.length) cli.exceptions = [...(fileCfg.exceptions || []), ...o.exceptions]
+  if (o.engine) cli.engine = o.engine
+  if (o.viewCheckBin) cli.viewCheckBin = o.viewCheckBin
+  if (o.viewCheckProfiles) cli.viewCheckProfiles = o.viewCheckProfiles
+  if (o.includeAdvisory) cli.includeAdvisory = true
+  if (o.failScope) cli.failScope = o.failScope
   if (o.failOnStale) cli.failOnStale = true
+  cli.strict = failOn === 'warning' || !!o.strict
   const exempted = o.exempted || fileCfg.exempted || 'summary'
   delete fileCfg.exempted
   if (!['summary', 'all', 'none'].includes(exempted)) throw new Error(`--exempted must be summary, all or none (got ${exempted})`)
@@ -101,3 +130,5 @@ try {
   console.error(process.env.CONTRAST_CHECK_DEBUG ? e.stack : e.message)
   process.exit(2)
 }
+
+

@@ -1,5 +1,15 @@
 = Changelog
 
+== 2026-11-29
+
+=== view-check policy engine
+
+* Contrast Check 0.5.0 can evaluate collected measurements with https://github.com/dev-centr/view-check[`dev-centr/view-check`] (four-tier KDL ledger: `broken`, `standard`, `quality`, `advisory`). Playwright orchestration is unchanged: `--budget-ms`, carry-over, `contentPages`, `--selection`, multi-scheme runs, and focus / hover / search / fixture stepping.
+* `--engine auto` (default) uses `view-check` when the binary is on `PATH` or `--view-check-bin` / `VIEW_CHECK_BIN` is set, and falls back to the built-in checker otherwise, so CI stays green until a published `view-check` release is installed. `--engine view-check` requires the binary; `--engine builtin` forces the built-in checker.
+* Legacy `suppress` JSON/YAML entries are bridged to a temporary KDL `--exceptions` file. Native `.kdl` files are accepted via `--exceptions` (repeatable). `--fail-scope dark-and-states` layers a light-mode / default-state migration-guard waiver when the engine is `view-check`.
+* The JSON report still uses contrast-check rule ids and levels, and adds `viewCheckRule`, `tier`, `meta.engine`, and `meta.pagesFailed` (from `view-check/report@1`).
+
+
 == 2026-11-25
 
 === Soft budget and content-only pages
@@ -72,3 +82,5 @@
 * Lightness-only color suggestions on every ratio finding.
 * Console, `--json`, GitHub `::error`/`::warning` annotations, `$GITHUB_STEP_SUMMARY` table, `--fail-on error|warning|none`, `--strict`, and `contrast-check.config.json`.
 * Composite GitHub Action (`packages/contrast-check/action.yml`).
+
+

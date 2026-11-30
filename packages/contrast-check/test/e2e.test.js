@@ -15,7 +15,7 @@ const skip = !chrome ? 'no Chrome found (set CONTRAST_CHECK_CHROME)' : !deps ? '
 
 function check (name, ...args) {
   try {
-    const out = execFileSync(process.execPath, [bin, path.join(here, 'fixtures', name), '--json', ...args], { env: { ...process.env, CONTRAST_CHECK_CHROME: chrome, GITHUB_ACTIONS: '', GITHUB_STEP_SUMMARY: '' }, encoding: 'utf8' })
+    const out = execFileSync(process.execPath, [bin, path.join(here, 'fixtures', name), '--json', '--engine', 'builtin', ...args], { env: { ...process.env, CONTRAST_CHECK_CHROME: chrome, GITHUB_ACTIONS: '', GITHUB_STEP_SUMMARY: '' }, encoding: 'utf8' })
     return { code: 0, ...JSON.parse(out) }
   } catch (e) { return { code: e.status, ...JSON.parse(e.stdout) } }
 }
@@ -84,5 +84,71 @@ describe('fixtures (browser)', { skip }, () => {
     assert.ok(r.findings.some((f) => f.rule === 'color-contrast' && f.selector === 'h1'), 'unmarked elements still report')
     assert.ok(s.has('error:token-pair'))
     assert.ok(r.suppressed.length >= 2 && r.suppressed.every((f) => f.suppressedBy === 'inline'))
+  })
+})
+
+
+
+
+const viewBin = process.env.VIEW_CHECK_BIN || 'Z:\\code\\github.com\\dev-centr\\view-check\\view-check.exe'
+const viewProfiles = process.env.VIEW_CHECK_PROFILES || path.join(path.dirname(viewBin), 'profiles')
+const viewSkip = skip || !(existsSync(viewBin) && existsSync(path.join(viewProfiles, 'web.kdl')))
+  ? (skip || 'view-check.exe not found (set VIEW_CHECK_BIN)')
+  : false
+
+function checkView (name, ...args) {
+  try {
+    const out = execFileSync(process.execPath, [bin, path.join(here, 'fixtures', name), '--json', '--engine', 'view-check', '--view-check-bin', viewBin, '--view-check-profiles', viewProfiles, ...args], { env: { ...process.env, CONTRAST_CHECK_CHROME: chrome, GITHUB_ACTIONS: '', GITHUB_STEP_SUMMARY: '', VIEW_CHECK_BIN: viewBin }, encoding: 'utf8' })
+    return { code: 0, ...JSON.parse(out) }
+  } catch (e) { return { code: e.status, ...(e.stdout ? JSON.parse(e.stdout) : {}) } }
+}
+
+describe('fixtures (browser, view-check engine)', { skip: viewSkip }, () => {
+  it('pass: no contrast findings, exit 0, meta.engine is view-check', () => {
+    const r = checkView('pass'); assert.equal(r.code, 0, JSON.stringify(r.findings, null, 2))
+    assert.equal(r.meta.engine, 'view-check')
+    assert.ok(!r.findings.some((f) => ['color-contrast', 'control-boundary', 'icon-contrast', 'focus-not-visible', 'focus-indicator'].includes(f.rule)))
+  })
+  it('fail: axe/contrast and focus errors still fail the run', () => {
+    const r = checkView('fail'); assert.equal(r.code, 1)
+    assert.equal(r.meta.engine, 'view-check')
+    const s = rules(r)
+    assert.ok(s.has('error:color-contrast') || s.has('error:focus-not-visible') || s.has('error:focus-indicator'), [...s].join(','))
+    const f = r.findings.find((x) => x.rule === 'color-contrast' || x.viewCheckRule === 'contrast-aa' || x.viewCheckRule === 'axe-contrast')
+    assert.ok(f && f.fg && f.bg && f.ratio < 4.5 && f.page === '/index.html', JSON.stringify(r.findings, null, 2))
+  })
+  it('budget still reports pending pages and exits by findings only', () => {
+    const pages = ['c.html', 'a.html', 'b.html']
+    const r = checkView('pages', '--no-focus', '--pages', pages.join(','), '--budget-ms', '1')
+    assert.equal(r.code, 0)
+    assert.equal(r.meta.incomplete, true); assert.equal(r.meta.stopReason, 'budget')
+    assert.deepEqual(r.meta.audited, ['c.html']); assert.deepEqual(r.meta.pending, pages.slice(1))
+  })
+  it('state: hidden search results pass statically, fail in dark once typed', () => {
+    const s = checkView('state', '--no-focus'); assert.equal(s.code, 0, JSON.stringify(s.findings, null, 2)); assert.equal(s.counts.error, 0)
+    const r = checkView('state', '--no-focus', '--state', 'search-results')
+    assert.equal(r.code, 1); assert.deepEqual(r.meta.states, ['search-results'])
+    const bad = r.findings.filter((f) => f.level === 'error' && f.state === 'search-results')
+    assert.ok(bad.length && bad.every((f) => f.mode === 'dark'), JSON.stringify(r.findings))
+  })
+  it('warn: link-not-distinct is a broken/error in web.kdl (unlike the built-in warning)', () => {
+    const r = checkView('warn')
+    const links = r.findings.filter((f) => f.rule === 'link-not-distinct')
+    if (links.length) {
+      assert.equal(links[0].level, 'error')
+      assert.equal(links[0].tier, 'broken')
+      assert.equal(r.code, 1, 'broken-tier link-not-distinct fails the default --fail-on error gate')
+    }
+  })
+  it('--suppress still exempts a color-contrast finding via the KDL bridge', () => {
+    const sup = path.join(here, 'fixtures', 'suppress.json')
+    const r = checkView('fail', '--suppress', sup)
+    assert.ok(r.suppressed.some((f) => (f.rule === 'color-contrast' || f.rule === 'contrast-aa' || f.rule === 'axe-contrast') && String(f.selector || '').includes('p')), JSON.stringify(r.suppressed, null, 2))
+    assert.ok(!r.findings.some((f) => f.rule === 'color-contrast' && f.selector === 'p'))
+  })
+  it('inline data-contrast-check-ignore is honoured as a view-check inline ignore', () => {
+    const r = checkView('inline')
+    assert.ok(!r.findings.some((f) => f.selector === 'p'), 'marked p should be exempted: ' + JSON.stringify(r.findings))
+    assert.ok(r.findings.some((f) => (f.rule === 'color-contrast' || f.viewCheckRule === 'axe-contrast' || f.viewCheckRule === 'contrast-aa') && f.selector === 'h1') || r.suppressed.some((f) => f.selector === 'p'), JSON.stringify({ findings: r.findings, suppressed: r.suppressed }))
   })
 })

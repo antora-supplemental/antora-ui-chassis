@@ -50,16 +50,39 @@ contrast-check build/site --json=contrast.json --fail-on warning
 | `--exempted <mode>` | Exempted (suppressed) findings as info lines: `summary` (default; per suppression entry, with expiry, reason and up to three examples), `all`, or `none`. Also a step-summary table and one `::notice` per entry in GitHub Actions.
 | `--show-suppressed` | List suppressed findings with the entry and reason.
 | `--fail-on-stale` | Exit 1 when a suppression matched nothing or has expired.
+| `--engine auto\|view-check\|builtin` | Policy engine. `auto` (default) uses `view-check` when the binary is available, otherwise the built-in checker, so CI stays green until a published `view-check` release is installed.
+| `--view-check-bin <path>` | `view-check` binary (`VIEW_CHECK_BIN`, or `view-check` / `view-check.exe` on `PATH`).
+| `--view-check-profiles <dir>` | Ledger directory (`VIEW_CHECK_PROFILES`, or `profiles` next to the binary).
+| `--exceptions <file>` | Native KDL waiver file for `view-check` (repeatable). JSON/YAML lists still use `--suppress` and are bridged to KDL when the engine is `view-check`.
+| `--include-advisory` | Include `view-check` advisory (info) findings. They never fail the run.
+| `--fail-scope all\|dark-and-states` | When the engine is `view-check`, `dark-and-states` layers a light-mode / default-state migration-guard waiver. `all` (default) does not.
 | `--quiet` | Totals only.
 |===
 
 Exit codes: 0 clean (under `--fail-on`), 1 failed, 2 usage or setup error.
 
+== Policy engine (view-check)
+
+Contrast-check still owns Playwright orchestration: `--budget-ms`, carry-over, `contentPages`, `--selection`, multi-scheme runs, and focus / hover / search / fixture stepping.
+
+The policy and contrast math can be evaluated by https://github.com/dev-centr/view-check[`dev-centr/view-check`] (a pure-D JSON-snapshot checker with a four-tier KDL ledger):
+
+* `broken` (`error`) and `standard` (`required`) fail CI unless waived.
+* `quality` (`warning`) is reported, and fails only with `--strict` / `--fail-on warning`.
+* `advisory` (`info`) is report-only, and is shown only with `--include-advisory`.
+
+`--engine auto` (the default) invokes `view-check` when `--view-check-bin` or `VIEW_CHECK_BIN` is set, or when `view-check` / `view-check.exe` is on `PATH`. Otherwise it uses the built-in checker, so existing CI does not break before a published `view-check` binary is installed. `--engine builtin` forces the built-in checker. `--engine view-check` fails if the binary is missing.
+
+When the engine is `view-check`, `--suppress` JSON/YAML entries are bridged to a temporary KDL `--exceptions` file (rule aliases such as `color-contrast` → `axe-contrast` and `contrast-aa`, `control-boundary` → `contrast-aa`, `focus-not-visible` → `focus-visible` are applied). Native `.kdl` files can also be passed with `--exceptions` or `--suppress file.kdl`. Findings in the contrast-check report keep the familiar rule ids (`color-contrast`, `token-pair`, `focus-not-visible`, ...) and also carry `viewCheckRule` and `tier`.
+
+Two `web.kdl` rules are currently in the `broken` tier and will fail `--fail-on error` when the engine is `view-check`, even though the built-in checker reported them as warnings: `link-not-distinct` and `near-identical-colors`. Token-pair failures move the other way: `view-check` reports them as `quality` (`token-pair-drift`), so they are warnings unless `--strict` is set.
+
+
 Under GitHub Actions it prints `::error` / `::warning` annotations (with `file=` pointing at the page or paint and a `title`), and appends a summary table to `$GITHUB_STEP_SUMMARY`.
 
 == Config
 
-`contrast-check.config.json` (see `contrast-check.config.example.json`): `thresholds` (`text`, `large`, `nonText`, `link`), `nearMargin`, `similarState`, `apca`, `pages`, `maxPages`, `schemes`, `paints`, `tokens`, `failOn`, `ignore` (`selectors`, `rules`, `pages`), `maxAnnotations`, `suppress`, `failOnStale`. Unknown keys are an error. The file may also be `contrast-check.config.json5` or `.yaml`/`.yml` (needs the optional `json5` / `yaml` packages, installed by default).
+`contrast-check.config.json` (see `contrast-check.config.example.json`): `thresholds` (`text`, `large`, `nonText`, `link`), `nearMargin`, `similarState`, `apca`, `pages`, `maxPages`, `schemes`, `paints`, `tokens`, `failOn`, `ignore` (`selectors`, `rules`, `pages`), `maxAnnotations`, `suppress`, `failOnStale`, `engine`, `viewCheckBin`, `viewCheckProfiles`, `exceptions`, `includeAdvisory`, `failScope`, `strict`. Unknown keys are an error. The file may also be `contrast-check.config.json5` or `.yaml`/`.yml` (needs the optional `json5` / `yaml` packages, installed by default).
 
 `ignore` drops whole rules, pages or selectors silently; prefer `suppress` for known findings, which needs a reason, can expire, and is reported.
 
@@ -188,4 +211,6 @@ The default `--exempted summary` lists only each suppression id and its matched 
 Pages are checked in the given order, each in every scheme before the next page starts, so put the pages that matter most first. The JSON report lists `meta.audited`, `meta.pending`, `meta.incomplete` and `meta.stopReason` (`budget`, or `deadline` when the total time limit hit a slow page). The exit code depends on findings only. A host such as Facto saves the pending pages and checks them first on the next run, so nothing is skipped for good.
 
 `contentPages` lists pages whose own content changed but whose chrome is the same as a representative page. They get axe and the text probe in every scheme. The focus and hover pass and dynamic states run only on the other pages.
+
+
 
