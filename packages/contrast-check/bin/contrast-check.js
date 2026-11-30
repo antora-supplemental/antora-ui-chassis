@@ -29,16 +29,16 @@ const HELP = `Usage: contrast-check <site-dir|url> [options]
   --show-suppressed   list suppressed findings with their reasons
   --exempted <mode>   exempted (suppressed) findings as info lines: summary (default), all, none
   --fail-on-stale     exit 1 when a suppression matched nothing or has expired
-  --engine <name>     auto (default: view-check if the binary is found, else builtin), view-check, or builtin
-  --view-check-bin <path>  view-check binary (default: VIEW_CHECK_BIN, or view-check on PATH)
-  --view-check-profiles <dir>  view-check profiles directory (default: VIEW_CHECK_PROFILES, or next to the binary)
-  --exceptions <file> native KDL waiver file for view-check (repeatable)
-  --include-advisory  include view-check advisory (info) findings in the report
-  --fail-scope <name> all (default) or dark-and-states (view-check layers a light/default migration-guard waiver)
+  --engine <name>     auto (default: ui-check if the binary is found, else builtin), ui-check, or builtin
+  --ui-check-bin <path>  ui-check binary (default: UI_CHECK_BIN, or ui-check on PATH)
+  --ui-check-profiles <dir>  ui-check profiles directory (default: UI_CHECK_PROFILES, or next to the binary)
+  --exceptions <file> native KDL waiver file for ui-check (repeatable)
+  --include-advisory  include ui-check advisory (info) findings in the report
+  --fail-scope <name> all (default) or dark-and-states (ui-check layers a light/default migration-guard waiver)
   --quiet             only the totals line
   -h, --help
 
-The policy engine is auto: when a view-check binary is on PATH (or --view-check-bin / VIEW_CHECK_BIN is set), measurements are evaluated by dev-centr/view-check. When it is not, the built-in checker is used, so CI stays green until a published view-check release is installed. --engine builtin forces the built-in checker; --engine view-check fails if the binary is missing.`
+The policy engine is auto: when a ui-check binary is on PATH (or --ui-check-bin / UI_CHECK_BIN is set), measurements are evaluated by ui-check. When it is not, the built-in checker is used, so CI stays green until a published ui-check release is installed. --engine builtin forces the built-in checker; --engine ui-check fails if the binary is missing. Legacy --view-check-bin / VIEW_CHECK_BIN / --engine view-check names are still accepted.`
 
 function parse (argv) {
   const o = { paints: [], suppress: [], exceptions: [] }
@@ -72,10 +72,12 @@ function parse (argv) {
     else if (a === '--fail-on-stale') o.failOnStale = true
     else if (a === '--engine') o.engine = next()
     else if (a.startsWith('--engine=')) o.engine = a.slice(9)
-    else if (a === '--view-check-bin') o.viewCheckBin = next()
-    else if (a.startsWith('--view-check-bin=')) o.viewCheckBin = a.slice(17)
-    else if (a === '--view-check-profiles') o.viewCheckProfiles = next()
-    else if (a.startsWith('--view-check-profiles=')) o.viewCheckProfiles = a.slice(22)
+    else if (a === '--ui-check-bin' || a === '--view-check-bin') o.uiCheckBin = next()
+    else if (a.startsWith('--ui-check-bin=')) o.uiCheckBin = a.slice(15)
+    else if (a.startsWith('--view-check-bin=')) o.uiCheckBin = a.slice(17)
+    else if (a === '--ui-check-profiles' || a === '--view-check-profiles') o.uiCheckProfiles = next()
+    else if (a.startsWith('--ui-check-profiles=')) o.uiCheckProfiles = a.slice(20)
+    else if (a.startsWith('--view-check-profiles=')) o.uiCheckProfiles = a.slice(22)
     else if (a === '--exceptions') o.exceptions.push(next())
     else if (a.startsWith('--exceptions=')) o.exceptions.push(a.slice(13))
     else if (a === '--include-advisory' || a === '--advisory') o.includeAdvisory = true
@@ -105,8 +107,8 @@ try {
   }
   if (o.exceptions.length) cli.exceptions = [...(fileCfg.exceptions || []), ...o.exceptions]
   if (o.engine) cli.engine = o.engine
-  if (o.viewCheckBin) cli.viewCheckBin = o.viewCheckBin
-  if (o.viewCheckProfiles) cli.viewCheckProfiles = o.viewCheckProfiles
+  if (o.uiCheckBin) cli.uiCheckBin = o.uiCheckBin
+  if (o.uiCheckProfiles) cli.uiCheckProfiles = o.uiCheckProfiles
   if (o.includeAdvisory) cli.includeAdvisory = true
   if (o.failScope) cli.failScope = o.failScope
   if (o.failOnStale) cli.failOnStale = true

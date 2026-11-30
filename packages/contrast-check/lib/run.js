@@ -8,7 +8,7 @@ import { readManifest, schemeRuns, checkPaint } from './paint.js'
 import { analyze, analyzeFocus, analyzeHover, axeFindings, TOKENS } from './analyze.js'
 import { probe, focusables, snapshot } from './probe.js'
 import { normalizeSuppressions, applySuppressions, suppressionWarnings, inlineIgnores } from './suppress.js'
-import { resolveEngine, buildSnapshot, buildPaintSnapshot, evaluateSnapshots } from './view-check.js'
+import { resolveEngine, buildSnapshot, buildPaintSnapshot, evaluateSnapshots } from './ui-check.js'
 
 const require = createRequire(import.meta.url)
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ico': 'image/x-icon', '.jpg': 'image/jpeg' }
@@ -81,7 +81,7 @@ export function revealHidden () {
   }
   for (const e of document.querySelectorAll('body [hidden]')) { if (!skip.has(e.tagName)) { e.hidden = false; n++ } }
   for (const e of document.querySelectorAll('body *')) {
-    if (skip.has(e.tagName.toUpperCase()) || e.closest('svg,script,template,[data-contrast-check-ignore=""]')) continue
+    if (skip.has(e.tagName.toUpperCase()) || e.closest('svg,script,template,[data-ui-check-ignore=""],[data-contrast-check-ignore=""],[data-view-check-ignore=""]')) continue
     const cs = getComputedStyle(e)
     if (cs.display === 'none' && e.textContent.trim()) { e.style.setProperty('display', e.tagName === 'SPAN' || e.tagName === 'A' ? 'inline' : 'block', 'important'); n++ }
     if (cs.visibility === 'hidden' && e.textContent.trim()) e.style.setProperty('visibility', 'visible', 'important')
@@ -180,7 +180,7 @@ export async function run (target, cfg, log = () => {}) {
       const p = scope.progress
       if (!cfg.budgetMs || !p || !p.audited.length) return reject(expired)
       scope.closed = true
-      resolve(finish(p.findings.slice(), p.meta, tally(scope), cfg, { stopReason: 'deadline', ...viewCheckExtra(scope, cfg, p.meta) }))
+      resolve(finish(p.findings.slice(), p.meta, tally(scope), cfg, { stopReason: 'deadline', ...uiCheckExtra(scope, cfg, p.meta) }))
     }, ms)
   })
   try {
@@ -218,12 +218,12 @@ async function audit (target, cfg, log, scope) {
   if (scope.closed) { await browser.close(); throw new Error('contrast-check: audit deadline expired during browser launch') }
   const states = resolveStates(cfg.states)
   const findings = []; const meta = { pages, schemes: [], paints: [], states: states.map((s) => s.name), base: isUrl ? base : target }
-  const { engine, viewCheck } = resolveEngine(cfg)
+  const { engine, uiCheck } = resolveEngine(cfg)
   meta.engine = engine
   const snapshots = []
   const paintFindings = []
   scope.engine = engine
-  scope.viewCheck = viewCheck
+  scope.uiCheck = uiCheck
   scope.snapshots = snapshots
   scope.paintFindings = paintFindings
   {
@@ -243,9 +243,8 @@ async function audit (target, cfg, log, scope) {
     meta.paints = paints.map((p) => p.file)
     for (const p of paints) {
       const pf = (await checkPaint(p.css, p.file, cfg)).filter((f) => !cfg.ignore.rules.includes(f.rule))
-      // near-identical-colors is evaluated by view-check when that engine is on, so we can
-      // report whether the web profile's broken-tier placement is too strict for paints.
-      if (engine === 'view-check') {
+      // near-identical-colors is evaluated by ui-check when that engine is on (quality tier).
+      if (engine === 'ui-check') {
         paintFindings.push(...pf.filter((f) => f.rule === 'near-identical-colors'))
         findings.push(...pf.filter((f) => f.rule !== 'near-identical-colors'))
       } else findings.push(...pf)
@@ -296,7 +295,7 @@ async function audit (target, cfg, log, scope) {
             const foc = await page.evaluate(snapshot, i)
             if (rest && foc && foc.focused) {
               focusRows.push({ rest, foc })
-              if (engine !== 'view-check') { const f = analyzeFocus(rest, foc, ctx, cfg); if (f) fs.push(f) }
+              if (engine !== 'ui-check') { const f = analyzeFocus(rest, foc, ctx, cfg); if (f) fs.push(f) }
             }
           }
           await page.evaluate(() => document.activeElement && document.activeElement.blur())
@@ -310,14 +309,14 @@ async function audit (target, cfg, log, scope) {
             await page.mouse.move(0, 0); await sleep(30)
             if (hov) {
               hoverRows.push({ rest, hov })
-              if (engine !== 'view-check') { const f = analyzeHover(rest, hov, ctx, cfg); if (f) fs.push(f) }
+              if (engine !== 'ui-check') { const f = analyzeHover(rest, hov, ctx, cfg); if (f) fs.push(f) }
             }
           }
         }
         const themeToggle = await page.evaluate(() => !!(document.querySelector('header [data-scheme-toggle], header .theme-toggle, .valentus-theme-toggle, [data-theme-toggle], button[data-toggle="theme"], [aria-label*="theme" i], [title*="dark mode" i]'))).catch(() => null)
-        const inlineList = await page.evaluate(() => [...document.querySelectorAll('[data-contrast-check-ignore],[data-view-check-ignore]')].map((el) => {
-          const rules = (el.getAttribute('data-contrast-check-ignore') ?? el.getAttribute('data-view-check-ignore') ?? '').trim()
-          const reason = el.getAttribute('data-contrast-check-reason') || el.getAttribute('data-view-check-reason') || `data-contrast-check-ignore="${rules}"`
+        const inlineList = await page.evaluate(() => [...document.querySelectorAll('[data-ui-check-ignore],[data-contrast-check-ignore],[data-view-check-ignore]')].map((el) => {
+          const rules = (el.getAttribute('data-ui-check-ignore') ?? el.getAttribute('data-contrast-check-ignore') ?? el.getAttribute('data-view-check-ignore') ?? '').trim()
+          const reason = el.getAttribute('data-ui-check-reason') || el.getAttribute('data-contrast-check-reason') || el.getAttribute('data-view-check-reason') || `data-ui-check-ignore="${rules}"`
           const sel = (node) => {
             const parts = []
             for (let e = node; e && e.nodeType === 1 && parts.length < 4; e = e.parentElement) {
@@ -335,7 +334,7 @@ async function audit (target, cfg, log, scope) {
           const selectors = [sel(el), tag, withClass, el.id ? '#' + CSS.escape(el.id) : null].filter(Boolean)
           return { selector: sel(el), selectors, rules: rules ? rules.split(/\s+/).filter(Boolean) : ['*'], reason }
         })).catch(() => [])
-        if (engine === 'view-check') {
+        if (engine === 'ui-check') {
           pageSnapshots.push(buildSnapshot({
             ctx, measurements: m, axeRes, focusRows, hoverRows, inlineIgnores: inlineList,
             declaredSchemes: [...new Set(runs.map((x) => x.id))],
@@ -346,9 +345,9 @@ async function audit (target, cfg, log, scope) {
           const ax = axeFindings(axeRes, ctx, cfg).filter((f) => !cfg.ignore.selectors.some((s) => f.selector.includes(s)))
           const pf = analyze(m, { ...ctx, axeSelectors: axeSel }, cfg)
           const pageFs = [...ax, ...pf, ...fs].filter((f) => !cfg.ignore.rules.includes(f.rule))
-          // Inline opt-out: data-contrast-check-ignore="rule1 rule2" on the element or an ancestor (empty = every rule).
-          const marks = await page.evaluate((sels) => sels.map((s) => { try { const h = s && document.querySelector(s)?.closest('[data-contrast-check-ignore]'); return h ? h.getAttribute('data-contrast-check-ignore') : null } catch { return null } }), pageFs.map((f) => f.selector))
-          pageFs.forEach((f, i) => pageFindings.push({ ...f, file: ctx.file, ...(marks[i] != null && inlineIgnores(marks[i], f.rule) ? { suppressedBy: 'inline', suppressReason: `data-contrast-check-ignore="${marks[i]}"` } : {}) }))
+          // Inline opt-out: data-ui-check-ignore="rule1 rule2" on the element or an ancestor (empty = every rule). Legacy data-contrast-check-ignore and data-view-check-ignore are also honoured.
+          const marks = await page.evaluate((sels) => sels.map((s) => { try { const h = s && document.querySelector(s)?.closest('[data-ui-check-ignore],[data-contrast-check-ignore],[data-view-check-ignore]'); return h ? (h.getAttribute('data-ui-check-ignore') ?? h.getAttribute('data-contrast-check-ignore') ?? h.getAttribute('data-view-check-ignore')) : null } catch { return null } }), pageFs.map((f) => f.selector))
+          pageFs.forEach((f, i) => pageFindings.push({ ...f, file: ctx.file, ...(marks[i] != null && inlineIgnores(marks[i], f.rule) ? { suppressedBy: 'inline', suppressReason: `data-ui-check-ignore="${marks[i]}"` } : {}) }))
         }
         for (const s of contentOnly ? [] : states) {
           if (s.pages && !s.pages.map(globToRegExp).some((re) => re.test(pg))) continue
@@ -360,10 +359,10 @@ async function audit (target, cfg, log, scope) {
           const sAxe = await page.evaluate(async () => (await window.axe.run(document, { runOnly: ['color-contrast'], resultTypes: ['violations'] })).violations)
           const sSel = new Set(); for (const v of sAxe) for (const n of v.nodes) sSel.add(n.target.join(' '))
           const sm = await page.evaluate(probe, { maxText: cfg.maxText, ignoreSelectors: cfg.ignore.selectors, tokens: TOKENS })
-          if (engine === 'view-check') {
-            const sInline = await page.evaluate(() => [...document.querySelectorAll('[data-contrast-check-ignore],[data-view-check-ignore]')].map((el) => {
-              const rules = (el.getAttribute('data-contrast-check-ignore') ?? el.getAttribute('data-view-check-ignore') ?? '').trim()
-              const reason = el.getAttribute('data-contrast-check-reason') || el.getAttribute('data-view-check-reason') || `data-contrast-check-ignore="${rules}"`
+          if (engine === 'ui-check') {
+            const sInline = await page.evaluate(() => [...document.querySelectorAll('[data-ui-check-ignore],[data-contrast-check-ignore],[data-view-check-ignore]')].map((el) => {
+              const rules = (el.getAttribute('data-ui-check-ignore') ?? el.getAttribute('data-contrast-check-ignore') ?? el.getAttribute('data-view-check-ignore') ?? '').trim()
+              const reason = el.getAttribute('data-ui-check-reason') || el.getAttribute('data-contrast-check-reason') || el.getAttribute('data-view-check-reason') || `data-ui-check-ignore="${rules}"`
               const sel = (node) => {
             const parts = []
             for (let e = node; e && e.nodeType === 1 && parts.length < 4; e = e.parentElement) {
@@ -400,7 +399,7 @@ async function audit (target, cfg, log, scope) {
     }
     for (const { context } of contexts) await context.close()
   }
-  return finish(findings, meta, tally(scope), cfg, viewCheckExtra(scope, cfg, meta))
+  return finish(findings, meta, tally(scope), cfg, uiCheckExtra(scope, cfg, meta))
 }
 
 /** Audited/pending bookkeeping; pending pages are left for the caller to carry over. */
@@ -410,13 +409,13 @@ function tally (scope) {
   return { audited: p.audited.slice(), pending: p.pages.filter((pg) => !done.has(pg)) }
 }
 
-function viewCheckExtra (scope, cfg, meta) {
-  if ((scope.engine || meta?.engine) !== 'view-check' || !scope.viewCheck) return {}
+function uiCheckExtra (scope, cfg, meta) {
+  if ((scope.engine || meta?.engine) !== 'ui-check' || !scope.uiCheck) return {}
   const snaps = (scope.snapshots || []).slice()
   const paint = scope.paintFindings || []
   if (paint.length) snaps.push(buildPaintSnapshot(paint, (meta?.paints || [])[0] || 'paint'))
-  const mapped = evaluateSnapshots(snaps, cfg, scope.viewCheck)
-  return { viewCheck: mapped }
+  const mapped = evaluateSnapshots(snaps, cfg, scope.uiCheck)
+  return { uiCheck: mapped }
 }
 
 function finish (findings, meta, { audited, pending }, cfg, extra = {}) {
@@ -425,8 +424,8 @@ function finish (findings, meta, { audited, pending }, cfg, extra = {}) {
   meta.incomplete = pending.length > 0
   if (meta.incomplete) meta.stopReason = extra.stopReason || 'budget'
   if (cfg.budgetMs) meta.budgetMs = cfg.budgetMs
-  if (extra.viewCheck) {
-    const mapped = extra.viewCheck
+  if (extra.uiCheck) {
+    const mapped = extra.uiCheck
     Object.assign(meta, mapped.meta || {})
     return {
       findings: dedupe(findings.concat(mapped.findings || [])),

@@ -4,24 +4,24 @@ import { existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
-  resolveEngine, resolveViewCheck, suppressionsToKdl, buildSnapshot, mapReport, mapRule, mapLevel,
-  invokeViewCheck, evaluateSnapshots, solidHex, LEGACY_LIGHT_KDL, writeSnapshots,
-} from '../lib/view-check.js'
+  resolveEngine, resolveUiCheck, suppressionsToKdl, buildSnapshot, mapReport, mapRule, mapLevel,
+  invokeUiCheck, evaluateSnapshots, solidHex, LEGACY_LIGHT_KDL, writeSnapshots,
+} from '../lib/ui-check.js'
 import { normalizeSuppressions } from '../lib/suppress.js'
 import { mergeConfig } from '../lib/config.js'
 
-const DEFAULT_BIN = process.env.VIEW_CHECK_BIN || 'Z:\\code\\github.com\\dev-centr\\view-check\\view-check.exe'
-const DEFAULT_PROFILES = process.env.VIEW_CHECK_PROFILES || path.join(path.dirname(DEFAULT_BIN), 'profiles')
+const DEFAULT_BIN = process.env.UI_CHECK_BIN || process.env.VIEW_CHECK_BIN || 'Z:\\code\\github.com\\dev-centr\\view-check\\ui-check.exe'
+const DEFAULT_PROFILES = process.env.UI_CHECK_PROFILES || process.env.VIEW_CHECK_PROFILES || path.join(path.dirname(DEFAULT_BIN), 'profiles')
 const hasBin = existsSync(DEFAULT_BIN) && existsSync(path.join(DEFAULT_PROFILES, 'web.kdl'))
 
-describe('view-check adapter (unit)', () => {
+describe('ui-check adapter (unit)', () => {
   it('solidHex composites translucent colours over white or black', () => {
     assert.equal(solidHex('#ffffff'), '#ffffff')
     assert.equal(solidHex('rgba(0, 0, 0, 0.5)', 'light').toLowerCase(), '#808080')
     assert.equal(solidHex('rgba(255, 255, 255, 0.5)', 'dark').toLowerCase(), '#808080')
   })
 
-  it('maps view-check rules and tiers onto contrast-check names and levels', () => {
+  it('maps ui-check rules and tiers onto contrast-check names and levels', () => {
     assert.equal(mapRule({ rule: 'axe-contrast' }), 'color-contrast')
     assert.equal(mapRule({ rule: 'contrast-aa', detail: 'control boundary 2.1:1' }), 'control-boundary')
     assert.equal(mapRule({ rule: 'contrast-aa', detail: 'icon 2.1:1' }), 'icon-contrast')
@@ -50,9 +50,9 @@ describe('view-check adapter (unit)', () => {
     assert.match(kdl, /reason="Rim lives on the compound."/)
   })
 
-  it('maps a view-check/report@1 document into contrast-check findings and warnings', () => {
+  it('maps a ui-check/report@1 document into contrast-check findings and warnings', () => {
     const report = {
-      schema: 'view-check/report@1',
+      schema: 'ui-check/report@1',
       profile: 'web',
       pass: false,
       findings: [{
@@ -79,18 +79,18 @@ describe('view-check adapter (unit)', () => {
     assert.equal(mapped.suppressed[0].suppressedBy, 'inline:p')
     assert.deepEqual(mapped.suppressionWarnings.map((w) => w.kind).sort(), ['expired', 'stale'])
     assert.deepEqual(mapped.meta.pagesFailed, ['/index.html'])
-    assert.equal(mapped.meta.engine, 'view-check')
+    assert.equal(mapped.meta.engine, 'ui-check')
   })
 
   it('resolves engine auto to builtin when no binary is configured', () => {
-    const cfg = mergeConfig({ engine: 'auto', viewCheckBin: '' })
-    const r = resolveEngine(cfg, { ...process.env, VIEW_CHECK_BIN: '', PATH: '', Path: '', VIEW_CHECK_SIBLING: '' })
+    const cfg = mergeConfig({ engine: 'auto', uiCheckBin: '' })
+    const r = resolveEngine(cfg, { ...process.env, UI_CHECK_BIN: '', VIEW_CHECK_BIN: '', PATH: '', Path: '', UI_CHECK_SIBLING: '', VIEW_CHECK_SIBLING: '' })
     assert.equal(r.engine, 'builtin')
-    assert.equal(r.viewCheck, null)
+    assert.equal(r.uiCheck, null)
   })
 
-  it('resolveEngine view-check throws when the binary is missing', () => {
-    assert.throws(() => resolveEngine({ engine: 'view-check' }, { VIEW_CHECK_BIN: path.join(tmpdir(), 'no-such-view-check.exe'), PATH: '', Path: '' }), /needs the view-check binary/)
+  it('resolveEngine ui-check throws when the binary is missing', () => {
+    assert.throws(() => resolveEngine({ engine: 'ui-check' }, { UI_CHECK_BIN: path.join(tmpdir(), 'no-such-ui-check.exe'), PATH: '', Path: '' }), /needs the ui-check binary/)
   })
 
   it('builds a colour-only snapshot from probe measurements', () => {
@@ -118,11 +118,11 @@ describe('view-check adapter (unit)', () => {
   })
 })
 
-describe('view-check CLI (real binary)', { skip: hasBin ? false : 'view-check.exe not found (set VIEW_CHECK_BIN)' }, () => {
+describe('ui-check CLI (real binary)', { skip: hasBin ? false : 'ui-check.exe not found (set UI_CHECK_BIN)' }, () => {
   const bin = DEFAULT_BIN
   const profiles = DEFAULT_PROFILES
 
-  it('invokes view-check on a passing snapshot and maps a clean report', () => {
+  it('invokes ui-check on a passing snapshot and maps a clean report', () => {
     const snap = {
       kind: 'rendered', page: '/pass.html', scheme: 'light', mode: 'light', state: 'default',
       viewport: { width: 1280, height: 900 },
@@ -131,8 +131,8 @@ describe('view-check CLI (real binary)', { skip: hasBin ? false : 'view-check.ex
       colorPairs: [{ kind: 'text', selector: 'p', fg: '#1a1a1a', bg: '#ffffff', fontSize: 16, fontWeight: 400 }],
     }
     const mapped = evaluateSnapshots([snap], { suppress: [], exceptions: [], failScope: 'all' }, { bin, profiles })
-    assert.equal(mapped.meta.engine, 'view-check')
-    const contrast = mapped.findings.filter((f) => ['color-contrast', 'control-boundary', 'icon-contrast'].includes(f.rule) || f.viewCheckRule === 'contrast-aa' || f.viewCheckRule === 'axe-contrast')
+    assert.equal(mapped.meta.engine, 'ui-check')
+    const contrast = mapped.findings.filter((f) => ['color-contrast', 'control-boundary', 'icon-contrast'].includes(f.rule) || f.uiCheckRule === 'contrast-aa' || f.uiCheckRule === 'axe-contrast')
     assert.equal(contrast.length, 0, JSON.stringify(mapped.findings, null, 2))
   })
 
@@ -144,14 +144,14 @@ describe('view-check CLI (real binary)', { skip: hasBin ? false : 'view-check.ex
       colorPairs: [{ kind: 'text', selector: 'p.low', fg: '#999999', bg: '#ffffff', fontSize: 16, fontWeight: 400 }],
     }
     const mapped = evaluateSnapshots([snap], { suppress: [], failScope: 'all' }, { bin, profiles })
-    const f = mapped.findings.find((x) => x.rule === 'color-contrast' || x.viewCheckRule === 'contrast-aa')
+    const f = mapped.findings.find((x) => x.rule === 'color-contrast' || x.uiCheckRule === 'contrast-aa')
     assert.ok(f, JSON.stringify(mapped.findings, null, 2))
     assert.equal(f.level, 'error')
     assert.ok(f.ratio < 4.5)
     assert.ok(f.suggestion, 'suggestedFg should map to suggestion')
   })
 
-  it('reports link-not-distinct as a broken/error finding (web.kdl tier)', () => {
+  it('reports link-not-distinct as a quality/warning finding (web.kdl tier)', () => {
     const snap = {
       kind: 'rendered', page: '/warn.html', scheme: 'light', mode: 'light', state: 'default',
       viewport: { width: 1280, height: 900 },
@@ -160,11 +160,19 @@ describe('view-check CLI (real binary)', { skip: hasBin ? false : 'view-check.ex
     const mapped = evaluateSnapshots([snap], { suppress: [], failScope: 'all' }, { bin, profiles })
     const f = mapped.findings.find((x) => x.rule === 'link-not-distinct')
     assert.ok(f, JSON.stringify(mapped.findings, null, 2))
-    assert.equal(f.level, 'error', 'web.kdl currently places link-not-distinct in the broken tier')
-    assert.equal(f.tier, 'broken')
+    assert.equal(f.level, 'warning')
+    assert.equal(f.tier, 'quality')
+    assert.equal(f.blocks, false)
+    assert.equal(mapped.meta.uiCheck.pass, true)
+    const strict = evaluateSnapshots([snap], { suppress: [], failScope: 'all', strict: true }, { bin, profiles })
+    const sf = strict.findings.find((x) => x.rule === 'link-not-distinct')
+    assert.ok(sf, JSON.stringify(strict.findings, null, 2))
+    assert.equal(sf.tier, 'quality')
+    assert.equal(sf.blocks, true)
+    assert.equal(strict.meta.uiCheck.pass, false)
   })
 
-  it('reports near-identical-colors as a broken/error finding (web.kdl tier)', () => {
+  it('reports near-identical-colors as a quality/warning finding (web.kdl tier)', () => {
     const snap = {
       kind: 'source', page: 'paint:site.css', scheme: '', mode: '', state: 'default',
       colorPairs: [{ kind: 'near-identical-colors', selector: ':root', fg: '#ffffff', bg: '#fefefe' }],
@@ -172,8 +180,16 @@ describe('view-check CLI (real binary)', { skip: hasBin ? false : 'view-check.ex
     const mapped = evaluateSnapshots([snap], { suppress: [], failScope: 'all' }, { bin, profiles })
     const f = mapped.findings.find((x) => x.rule === 'near-identical-colors')
     assert.ok(f, JSON.stringify(mapped.findings, null, 2))
-    assert.equal(f.level, 'error', 'web.kdl currently places near-identical-colors in the broken tier')
-    assert.equal(f.tier, 'broken')
+    assert.equal(f.level, 'warning')
+    assert.equal(f.tier, 'quality')
+    assert.equal(f.blocks, false)
+    assert.equal(mapped.meta.uiCheck.pass, true)
+    const strict = evaluateSnapshots([snap], { suppress: [], failScope: 'all', strict: true }, { bin, profiles })
+    const sf = strict.findings.find((x) => x.rule === 'near-identical-colors')
+    assert.ok(sf, JSON.stringify(strict.findings, null, 2))
+    assert.equal(sf.tier, 'quality')
+    assert.equal(sf.blocks, true)
+    assert.equal(strict.meta.uiCheck.pass, false)
   })
 
   it('applies a bridged suppression and a skittles novelty waiver', () => {
@@ -191,7 +207,7 @@ describe('view-check CLI (real binary)', { skip: hasBin ? false : 'view-check.ex
       const kdl = path.join(dir, 'skittles.kdl')
       writeFileSync(kdl, novelty)
       const mapped = evaluateSnapshots([low], { suppress: [], exceptions: [kdl], failScope: 'all' }, { bin, profiles })
-      assert.ok(!mapped.findings.some((f) => f.viewCheckRule === 'contrast-aa' || f.rule === 'color-contrast'), JSON.stringify(mapped.findings, null, 2))
+      assert.ok(!mapped.findings.some((f) => f.uiCheckRule === 'contrast-aa' || f.rule === 'color-contrast'), JSON.stringify(mapped.findings, null, 2))
       assert.ok(mapped.suppressed.some((s) => s.suppressedBy === 'skittles-novelty' || String(s.suppressedBy).includes('skittles')), JSON.stringify(mapped.suppressed, null, 2))
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
@@ -203,18 +219,18 @@ describe('view-check CLI (real binary)', { skip: hasBin ? false : 'view-check.ex
       { kind: 'rendered', page: '/a.html', scheme: 'light', mode: 'light', state: 'search-results', colorPairs: [{ kind: 'text', selector: '.hit', fg: '#999999', bg: '#ffffff', fontSize: 16, fontWeight: 400 }] },
     ]
     const mapped = evaluateSnapshots(snaps, { suppress: [], failScope: 'dark-and-states' }, { bin, profiles })
-    const kept = mapped.findings.filter((f) => f.rule === 'color-contrast' || f.viewCheckRule === 'contrast-aa')
+    const kept = mapped.findings.filter((f) => f.rule === 'color-contrast' || f.uiCheckRule === 'contrast-aa')
     assert.ok(kept.some((f) => f.mode === 'dark'), 'dark still reported: ' + JSON.stringify(kept))
     assert.ok(kept.some((f) => f.state === 'search-results'), 'state still reported: ' + JSON.stringify(kept))
     assert.ok(!kept.some((f) => f.mode === 'light' && !f.state), 'light/default should be waived: ' + JSON.stringify(kept))
     assert.ok(mapped.suppressed.some((s) => s.suppressedBy === 'contrast-check-legacy-light'))
   })
 
-  it('invokeViewCheck throws on a ledger/usage error (exit 2)', () => {
+  it('invokeUiCheck throws on a ledger/usage error (exit 2)', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'cc-vc-bad-'))
     try {
       writeFileSync(path.join(dir, 'x.json'), '{}\n')
-      assert.throws(() => invokeViewCheck({ bin, profiles, snapshotDir: dir, profile: 'no-such-profile', jsonPath: path.join(dir, 'out.json') }), /exited 2/)
+      assert.throws(() => invokeUiCheck({ bin, profiles, snapshotDir: dir, profile: 'no-such-profile', jsonPath: path.join(dir, 'out.json') }), /exited 2/)
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
@@ -229,20 +245,24 @@ describe('view-check CLI (real binary)', { skip: hasBin ? false : 'view-check.ex
     }, { bin, profiles })
     // Bridged color-contrast → axe-contrast, but this finding is contrast-aa (not from axeHits).
     // A control-boundary/text AA failure needs a contrast-aa waive. Document this alias gap if it fails.
-    assert.ok(!mapped.findings.some((f) => f.selector === 'p' && (f.rule === 'color-contrast' || f.viewCheckRule === 'contrast-aa')), JSON.stringify(mapped.findings, null, 2))
+    assert.ok(!mapped.findings.some((f) => f.selector === 'p' && (f.rule === 'color-contrast' || f.uiCheckRule === 'contrast-aa')), JSON.stringify(mapped.findings, null, 2))
     assert.ok(mapped.suppressed.some((s) => s.selector === 'p'), JSON.stringify(mapped.suppressed, null, 2))
   })
 })
 
-describe('config keys for the view-check engine', () => {
+describe('config keys for the ui-check engine', () => {
   it('accepts the new keys and rejects a bad engine name', () => {
-    const c = mergeConfig({ engine: 'builtin', exceptions: ['a.kdl'], includeAdvisory: true, failScope: 'dark-and-states' })
-    assert.equal(c.engine, 'builtin')
+    const c = mergeConfig({ engine: 'ui-check', uiCheckBin: '/bin/ui-check', exceptions: ['a.kdl'], includeAdvisory: true, failScope: 'dark-and-states' })
+    assert.equal(c.engine, 'ui-check')
+    assert.equal(c.uiCheckBin, '/bin/ui-check')
     assert.equal(c.failScope, 'dark-and-states')
+    const legacy = mergeConfig({ engine: 'view-check', viewCheckBin: '/bin/view-check' })
+    assert.equal(legacy.engine, 'view-check')
+    assert.equal(legacy.uiCheckBin, '/bin/view-check')
     assert.throws(() => mergeConfig({ engine: 'nope' }), /engine must be/)
   })
 })
 
 void LEGACY_LIGHT_KDL
 void writeSnapshots
-void resolveViewCheck
+void resolveUiCheck

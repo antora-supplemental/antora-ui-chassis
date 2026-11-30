@@ -26,17 +26,18 @@ export const DEFAULTS = Object.freeze({
   // Dynamic UI states checked after the static page: [{ name, pages?: [globs], steps: [{ click|fill|type|press|hover|waitFor|wait }] }].
   // Each state reloads the page, runs its steps, then runs axe + the probe again (no focus/hover pass).
   states: [],
-  // Policy engine: auto uses dev-centr/view-check when the binary is resolvable, else the built-in checker.
+  // Policy engine: auto uses ui-check when the binary is resolvable, else the built-in checker.
   engine: 'auto',
-  viewCheckBin: '',
-  viewCheckProfiles: '',
+  uiCheckBin: '',
+  uiCheckProfiles: '',
   exceptions: [], // native KDL --exceptions files (repeatable)
-  includeAdvisory: false, // pass --include-advisory to view-check
-  failScope: 'all', // 'dark-and-states' layers a light/default migration-guard waiver when the engine is view-check
-  strict: false, // pass --strict to view-check (quality findings block); also set when failOn is warning
+  includeAdvisory: false, // pass --include-advisory to ui-check
+  failScope: 'all', // 'dark-and-states' layers a light/default migration-guard waiver when the engine is ui-check
+  strict: false, // pass --strict to ui-check (quality findings block); also set when failOn is warning
 })
 
 const KEYS = new Set(Object.keys(DEFAULTS))
+const KEY_ALIASES = Object.freeze({ viewCheckBin: 'uiCheckBin', viewCheckProfiles: 'uiCheckProfiles' })
 
 export function mergeConfig (...layers) {
   const out = structuredClone(DEFAULTS)
@@ -44,9 +45,10 @@ export function mergeConfig (...layers) {
     if (!l) continue
     for (const [k, v] of Object.entries(l)) {
       if (v === undefined) continue
-      if (!KEYS.has(k)) throw new Error(`contrast-check: unknown config key '${k}'`)
-      if (k === 'thresholds' || k === 'ignore') out[k] = { ...out[k], ...v }
-      else out[k] = v
+      const key = KEY_ALIASES[k] || k
+      if (!KEYS.has(key)) throw new Error(`contrast-check: unknown config key '${k}'`)
+      if (key === 'thresholds' || key === 'ignore') out[key] = { ...out[key], ...v }
+      else out[key] = v
     }
   }
   if (!Number.isInteger(out.maxDurationMs) || out.maxDurationMs <= 0 || out.maxDurationMs > 2147483647) throw new Error('contrast-check: maxDurationMs must be a positive integer <= 2147483647')
@@ -55,7 +57,7 @@ export function mergeConfig (...layers) {
   if (!Array.isArray(out.suppress)) throw new Error('contrast-check: suppress must be an array')
   if (!Array.isArray(out.states)) throw new Error('contrast-check: states must be an array')
   if (!Array.isArray(out.exceptions)) throw new Error('contrast-check: exceptions must be an array')
-  if (!['auto', 'view-check', 'builtin', 'built-in'].includes(String(out.engine))) throw new Error(`contrast-check: engine must be auto, view-check or builtin (got ${out.engine})`)
+  if (!['auto', 'ui-check', 'uicheck', 'view-check', 'viewcheck', 'builtin', 'built-in'].includes(String(out.engine))) throw new Error(`contrast-check: engine must be auto, ui-check or builtin (got ${out.engine})`)
   for (const s of out.states) if (typeof s !== 'string' && (!s || typeof s.name !== 'string' || !Array.isArray(s.steps))) throw new Error('contrast-check: each state is a preset name or { name, steps: [...] }')
   for (const k of ['selectors', 'rules', 'pages']) if (!Array.isArray(out.ignore[k])) throw new Error(`contrast-check: ignore.${k} must be an array`)
   for (const [k, v] of Object.entries(out.thresholds)) if (typeof v !== 'number' || v < 1 || v > 21) throw new Error(`contrast-check: thresholds.${k} must be a ratio between 1 and 21`)

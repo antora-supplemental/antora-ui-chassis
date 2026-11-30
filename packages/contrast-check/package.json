@@ -8,7 +8,7 @@
       "color-scheme-tokens": "^0.5"
     }
   },
-  "description": "CI contrast checker for Antora sites and paints. Collects colour, focus, hover and token measurements in Playwright, then evaluates them with dev-centr/view-check when the binary is available (or the built-in checker otherwise). WCAG AA failures are errors; near-threshold ratios and style issues are warnings with suggested colors. Console, JSON, GitHub annotations and step summary output.",
+  "description": "CI contrast checker for Antora sites and paints. Collects colour, focus, hover and token measurements in Playwright, then evaluates them with the ui-check CLI when the binary is available (or the built-in checker otherwise). WCAG AA failures are errors; near-threshold ratios and style issues are warnings with suggested colors. Console, JSON, GitHub annotations and step summary output.",
   "type": "module",
   "main": "lib/index.js",
   "bin": { "contrast-check": "bin/contrast-check.js" },

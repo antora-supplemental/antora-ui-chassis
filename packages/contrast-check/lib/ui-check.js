@@ -1,6 +1,7 @@
-// Adapter: emit view-check snapshots from Playwright measurements, bridge
-// legacy suppressions to KDL, invoke the dev-centr/view-check CLI, and map
-// view-check/report@1 back into contrast-check's report shape.
+// Adapter: emit ui-check snapshots from Playwright measurements, bridge
+// legacy suppressions to KDL, invoke the ui-check CLI (dev-centr/view-check
+// until the GitHub repo is renamed), and map ui-check/report@1 back into
+// contrast-check's report shape.
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,7 +11,7 @@ import { parseColor, toHex, blend } from './color.js'
 import { TOKEN_PAIRS } from './analyze.js'
 import { normalizeSuppressions } from './suppress.js'
 
-const VIEW_CHECK_RULES = Object.freeze({
+const UI_CHECK_RULES = Object.freeze({
   'axe-contrast': 'color-contrast',
   'contrast-margin': 'near-threshold',
   'hover-unchanged': 'hover-unchanged',
@@ -20,8 +21,8 @@ const VIEW_CHECK_RULES = Object.freeze({
   'token-pair-drift': 'token-pair',
 })
 
-/** contrast-check rule ids (and aliases) → view-check rule ids for KDL waivers. */
-const TO_VIEW_CHECK_RULES = Object.freeze({
+/** contrast-check rule ids (and aliases) → ui-check rule ids for KDL waivers. */
+const TO_UI_CHECK_RULES = Object.freeze({
   'color-contrast': 'axe-contrast',
   'axe-contrast': 'axe-contrast',
   'contrast-aa': 'contrast-aa',
@@ -61,39 +62,50 @@ function which (name) {
   return null
 }
 
-function siblingBin () {
-  // Opt-in only: a silent hunt would flip local runs to view-check unexpectedly.
-  if (!/^(1|true|yes)$/i.test(String(process.env.VIEW_CHECK_SIBLING || ''))) return null
-  const roots = [process.env.CODE_ROOT, 'Z:\\code', 'C:\\code'].filter(Boolean)
+function siblingBin (env = process.env) {
+  // Opt-in only: a silent hunt would flip local runs to ui-check unexpectedly.
+  if (!/^(1|true|yes)$/i.test(String(env.UI_CHECK_SIBLING || env.VIEW_CHECK_SIBLING || ''))) return null
+  const roots = [env.CODE_ROOT, 'Z:\\code', 'C:\\code'].filter(Boolean)
+  const repos = ['ui-check', 'view-check']
+  const names = process.platform === 'win32'
+    ? ['ui-check.exe', 'ui-check', 'view-check.exe', 'view-check']
+    : ['ui-check', 'ui-check.exe', 'view-check', 'view-check.exe']
   for (const root of roots) {
-    const p = path.join(root, 'github.com', 'dev-centr', 'view-check', process.platform === 'win32' ? 'view-check.exe' : 'view-check')
-    if (existsSync(p)) return p
+    for (const repo of repos) {
+      for (const name of names) {
+        const p = path.join(root, 'github.com', 'dev-centr', repo, name)
+        if (existsSync(p)) return p
+      }
+    }
   }
   return null
 }
 
-/** Resolve the view-check binary and profiles directory. Returns { bin, profiles } or null. */
-export function resolveViewCheck (cfg = {}, env = process.env) {
-  const explicit = cfg.viewCheckBin || env.VIEW_CHECK_BIN || ''
+/** Resolve the ui-check binary and profiles directory. Returns { bin, profiles } or null. */
+export function resolveUiCheck (cfg = {}, env = process.env) {
+  const explicit = cfg.uiCheckBin || cfg.viewCheckBin || env.UI_CHECK_BIN || env.VIEW_CHECK_BIN || ''
   const bin = explicit
     ? (existsSync(explicit) ? explicit : null)
-    : (which('view-check') || which('view-check.exe') || siblingBin())
+    : (which('ui-check') || which('ui-check.exe') || which('view-check') || which('view-check.exe') || siblingBin(env))
   if (!bin) return null
-  const profiles = cfg.viewCheckProfiles || env.VIEW_CHECK_PROFILES || path.join(path.dirname(bin), 'profiles')
+  const profiles = cfg.uiCheckProfiles || cfg.viewCheckProfiles || env.UI_CHECK_PROFILES || env.VIEW_CHECK_PROFILES || path.join(path.dirname(bin), 'profiles')
   return { bin, profiles }
 }
 
-/** auto | view-check | builtin. `auto` uses view-check when the binary is resolvable. */
+/** @deprecated Use resolveUiCheck. */
+export const resolveViewCheck = resolveUiCheck
+
+/** Pick the policy engine. auto uses ui-check when the binary is resolvable, else the built-in checker. */
 export function resolveEngine (cfg = {}, env = process.env) {
   const raw = String(cfg.engine || env.CONTRAST_CHECK_ENGINE || 'auto').toLowerCase()
-  if (raw === 'builtin' || raw === 'built-in') return { engine: 'builtin', viewCheck: null }
-  const viewCheck = resolveViewCheck(cfg, env)
-  if (raw === 'view-check' || raw === 'viewcheck') {
-    if (!viewCheck) throw new Error('contrast-check: --engine view-check needs the view-check binary (set --view-check-bin or VIEW_CHECK_BIN, or put view-check on PATH). Until a published release exists, the default engine is auto and falls back to the built-in checker.')
-    return { engine: 'view-check', viewCheck }
+  if (raw === 'builtin' || raw === 'built-in') return { engine: 'builtin', uiCheck: null }
+  const uiCheck = resolveUiCheck(cfg, env)
+  if (raw === 'ui-check' || raw === 'uicheck' || raw === 'view-check' || raw === 'viewcheck') {
+    if (!uiCheck) throw new Error('contrast-check: --engine ui-check needs the ui-check binary (set --ui-check-bin or UI_CHECK_BIN, or put ui-check on PATH). Until a published release exists, the default engine is auto and falls back to the built-in checker.')
+    return { engine: 'ui-check', uiCheck }
   }
-  if (raw !== 'auto') throw new Error(`contrast-check: --engine must be auto, view-check or builtin (got ${cfg.engine})`)
-  return viewCheck ? { engine: 'view-check', viewCheck } : { engine: 'builtin', viewCheck: null }
+  if (raw !== 'auto') throw new Error(`contrast-check: --engine must be auto, ui-check or builtin (got ${cfg.engine})`)
+  return uiCheck ? { engine: 'ui-check', uiCheck } : { engine: 'builtin', uiCheck: null }
 }
 
 /** Solid sRGB hex: composite a translucent colour over white (light) or black (dark). */
@@ -106,7 +118,7 @@ export function solidHex (c, mode = 'light') {
 }
 
 
-/** Finite number or fallback; drops NaN/null so view-check does not see a non-number. */
+/** Finite number or fallback; drops NaN/null so ui-check does not see a non-number. */
 function num (v, fallback) {
   const n = typeof v === 'number' ? v : parseFloat(v)
   return Number.isFinite(n) ? n : fallback
@@ -126,24 +138,24 @@ function kdlString (s) {
   return `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 }
 
-function viewCheckRules (pattern) {
+function uiCheckRules (pattern) {
   if (pattern == null || pattern === '' || pattern === 'all' || pattern === '*') return ['*']
-  // Builtin axe AA failures were rule color-contrast. view-check splits them into
+  // Builtin axe AA failures were rule color-contrast. ui-check splits them into
   // axe-contrast (axe hits) and contrast-aa (collector colour pairs), so a legacy
   // color-contrast suppression has to clear both.
   if (pattern === 'color-contrast') return ['axe-contrast', 'contrast-aa']
-  if (TO_VIEW_CHECK_RULES[pattern]) return [TO_VIEW_CHECK_RULES[pattern]]
+  if (TO_UI_CHECK_RULES[pattern]) return [TO_UI_CHECK_RULES[pattern]]
   return [pattern]
 }
 
 
-/** Expand a collector inline-ignore list into view-check inlineIgnores (aliases + selector variants). */
+/** Expand a collector inline-ignore list into ui-check inlineIgnores (aliases + selector variants). */
 export function expandInlineIgnores (list) {
   const out = []
   for (const item of list || []) {
     const selectors = [...new Set([item.selector, ...(item.selectors || [])].filter(Boolean))]
     const raw = item.rules && item.rules.length ? item.rules : ['*']
-    const rules = [...new Set(raw.flatMap((r) => r === '*' || r === 'all' ? ['*'] : viewCheckRules(r)))]
+    const rules = [...new Set(raw.flatMap((r) => r === '*' || r === 'all' ? ['*'] : uiCheckRules(r)))]
     const reason = item.reason || 'data-contrast-check-ignore'
     for (const selector of selectors) out.push({ selector, rules, reason })
   }
@@ -152,7 +164,7 @@ export function expandInlineIgnores (list) {
 
 /**
  * Bridge normalized contrast-check suppressions (and raw entries) to a KDL
- * exceptions document view-check can load with --exceptions.
+ * exceptions document ui-check can load with --exceptions.
  */
 export function suppressionsToKdl (entries, source = 'config') {
   const normalized = Array.isArray(entries) && entries[0] && entries[0].reason && entries[0].rules
@@ -160,7 +172,7 @@ export function suppressionsToKdl (entries, source = 'config') {
     : normalizeSuppressions(entries, source)
   const lines = ['exceptions {']
   for (const s of normalized) {
-    const rules = s.rules.length ? s.rules.flatMap(viewCheckRules) : ['*']
+    const rules = s.rules.length ? s.rules.flatMap(uiCheckRules) : ['*']
     const unique = [...new Set(rules)]
     const pages = s.pages.length ? s.pages : [null]
     const schemes = s.schemes.length ? s.schemes : [null]
@@ -226,7 +238,7 @@ function tokenPairsFrom (tokens, mode) {
 }
 
 /**
- * Build one view-check snapshot from a Playwright probe, axe run, and optional
+ * Build one ui-check snapshot from a Playwright probe, axe run, and optional
  * focus/hover rows. Colour-only: no layout nodes, so overflow/inset/target
  * rules that need boxes stay quiet.
  */
@@ -393,7 +405,7 @@ export function mapRule (finding) {
     if (/no visible focus/i.test(detail)) return 'focus-not-visible'
     return 'focus-indicator'
   }
-  return VIEW_CHECK_RULES[rule] || rule
+  return UI_CHECK_RULES[rule] || rule
 }
 
 export function mapLevel (tier, severity) {
@@ -410,7 +422,7 @@ function mapFinding (f) {
     state: f.state && f.state !== 'default' ? f.state : undefined,
     level: mapLevel(f.tier, f.severity),
     rule: mapRule(f),
-    viewCheckRule: f.rule,
+    uiCheckRule: f.rule,
     tier: f.tier,
     selector: f.selector || f.node || undefined,
     fg: f.fg || undefined,
@@ -432,7 +444,7 @@ function mapExempted (e) {
     state: e.state && e.state !== 'default' ? e.state : undefined,
     rule: e.rule,
     selector: e.selector || e.node || undefined,
-    suppressedBy: e.waiverId || 'view-check',
+    suppressedBy: e.waiverId || 'ui-check',
     suppressReason: e.reason || '',
     suppressExpires: e.expires || null,
     level: 'error',
@@ -450,7 +462,7 @@ function mapWaiverWarning (w, kind) {
   }
 }
 
-/** Map a view-check/report@1 document into contrast-check findings / suppressed / warnings / meta. */
+/** Map a ui-check/report@1 document into contrast-check findings / suppressed / warnings / meta. */
 export function mapReport (report, meta = {}) {
   const findings = (report.findings || []).map(mapFinding)
   const suppressed = (report.exempted || []).map(mapExempted)
@@ -465,9 +477,9 @@ export function mapReport (report, meta = {}) {
     suppressionWarnings,
     meta: {
       ...meta,
-      engine: 'view-check',
-      viewCheck: {
-        schema: report.schema || 'view-check/report@1',
+      engine: 'ui-check',
+      uiCheck: {
+        schema: report.schema || 'ui-check/report@1',
         profile: report.profile,
         pass: report.pass,
         pagesFailed: summary.pagesFailed || [],
@@ -479,26 +491,26 @@ export function mapReport (report, meta = {}) {
 }
 
 /**
- * Invoke view-check once on a snapshot directory. Throws on usage/ledger errors (exit 2).
+ * Invoke ui-check once on a snapshot directory. Throws on usage/ledger errors (exit 2).
  * Exit 0/1 are both success as far as gathering the report; contrast-check applies failOn itself.
  */
-export function invokeViewCheck ({ bin, profiles, snapshotDir, exceptions = [], strict = false, advisory = false, failOnStale = false, profile = 'web', jsonPath }) {
-  if (!existsSync(bin)) throw new Error(`contrast-check: view-check binary not found: ${bin}`)
-  const out = jsonPath || path.join(snapshotDir, 'view-check-report.json')
+export function invokeUiCheck ({ bin, profiles, snapshotDir, exceptions = [], strict = false, advisory = false, failOnStale = false, profile = 'web', jsonPath }) {
+  if (!existsSync(bin)) throw new Error(`contrast-check: ui-check binary not found: ${bin}`)
+  const out = jsonPath || path.join(snapshotDir, 'ui-check-report.json')
   const args = ['--profile', profile, '--snapshot-dir', snapshotDir, '--profiles', profiles, '--format', 'json', '--json', out]
   for (const e of exceptions) if (e) args.push('--exceptions', e)
   if (strict) args.push('--strict')
   if (advisory) args.push('--include-advisory')
   if (failOnStale) args.push('--fail-on-stale')
   const r = spawnSync(bin, args, { encoding: 'utf8' })
-  if (r.error) throw new Error(`contrast-check: failed to start view-check: ${r.error.message}`)
+  if (r.error) throw new Error(`contrast-check: failed to start ui-check: ${r.error.message}`)
   if (r.status === 2) {
-    const msg = (r.stderr || r.stdout || 'view-check usage or ledger error').trim()
-    throw new Error(`contrast-check: view-check exited 2: ${msg}`)
+    const msg = (r.stderr || r.stdout || 'ui-check usage or ledger error').trim()
+    throw new Error(`contrast-check: ui-check exited 2: ${msg}`)
   }
   if (!existsSync(out)) {
     const msg = (r.stderr || r.stdout || '').trim()
-    throw new Error(`contrast-check: view-check did not write a JSON report (exit ${r.status})${msg ? ': ' + msg : ''}`)
+    throw new Error(`contrast-check: ui-check did not write a JSON report (exit ${r.status})${msg ? ': ' + msg : ''}`)
   }
   const report = JSON.parse(readFileSync(out, 'utf8'))
   report._exitCode = r.status
@@ -507,15 +519,15 @@ export function invokeViewCheck ({ bin, profiles, snapshotDir, exceptions = [], 
 
 /**
  * Write snapshots, optionally a bridged KDL exceptions file and the legacy-light
- * waiver, invoke view-check, and map the report. Cleans the temp dir unless
+ * waiver, invoke ui-check, and map the report. Cleans the temp dir unless
  * CONTRAST_CHECK_KEEP_SNAPSHOTS is set.
  */
-export function evaluateSnapshots (snapshots, cfg, viewCheck, extraExceptions = []) {
+export function evaluateSnapshots (snapshots, cfg, uiCheck, extraExceptions = []) {
   if (!snapshots.length) {
-    return { findings: [], suppressed: [], suppressionWarnings: [], meta: { engine: 'view-check', viewCheck: { profile: 'web', pass: true, pagesFailed: [] } } }
+    return { findings: [], suppressed: [], suppressionWarnings: [], meta: { engine: 'ui-check', uiCheck: { profile: 'web', pass: true, pagesFailed: [] } } }
   }
   const keep = process.env.CONTRAST_CHECK_KEEP_SNAPSHOTS
-  const root = keep ? path.resolve(keep) : mkdtempSync(path.join(tmpdir(), 'contrast-check-view-'))
+  const root = keep ? path.resolve(keep) : mkdtempSync(path.join(tmpdir(), 'contrast-check-ui-'))
   mkdirSync(root, { recursive: true })
   try {
     writeSnapshots(snapshots, root)
@@ -532,14 +544,14 @@ export function evaluateSnapshots (snapshots, cfg, viewCheck, extraExceptions = 
       exceptions.push(kdl)
     }
     const report = invokeViewCheck({
-      bin: viewCheck.bin,
-      profiles: viewCheck.profiles,
+      bin: uiCheck.bin,
+      profiles: uiCheck.profiles,
       snapshotDir: root,
       exceptions,
       strict: !!cfg.strict || cfg.failOn === 'warning',
       advisory: !!cfg.includeAdvisory,
       failOnStale: !!cfg.failOnStale,
-      jsonPath: path.join(root, 'view-check-report.json'),
+      jsonPath: path.join(root, 'ui-check-report.json'),
     })
     return mapReport(report, {})
   } finally {
@@ -547,7 +559,9 @@ export function evaluateSnapshots (snapshots, cfg, viewCheck, extraExceptions = 
   }
 }
 
-export const VIEW_CHECK_BIN_HELP = 'view-check binary (default: VIEW_CHECK_BIN, or view-check on PATH). When missing, --engine auto uses the built-in checker so CI stays green until a published view-check release is on PATH.'
+export const UI_CHECK_BIN_HELP = 'ui-check binary (default: UI_CHECK_BIN, or ui-check on PATH). When missing, --engine auto uses the built-in checker so CI stays green until a published ui-check release is on PATH.'
+export const invokeViewCheck = invokeUiCheck
+export const VIEW_CHECK_BIN_HELP = UI_CHECK_BIN_HELP
 
 // Used by tests that want to load this module from a CommonJS context.
 export const _url = pathToFileURL

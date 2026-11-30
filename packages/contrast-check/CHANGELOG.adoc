@@ -1,13 +1,25 @@
 = Changelog
 
+== 2026-11-30
+
+=== ui-check rename (before 0.5.0 is published)
+
+* The policy engine is now `ui-check` (https://github.com/dev-centr/view-check[the GitHub repo is still `dev-centr/view-check`] until that rename is published). Flags, env vars, and report fields use the new names; the previous `view-check` names are accepted as aliases:
+** `--engine auto|ui-check|builtin` (`view-check` still accepted)
+** `--ui-check-bin` / `UI_CHECK_BIN` (`--view-check-bin` / `VIEW_CHECK_BIN` still accepted)
+** `--ui-check-profiles` / `UI_CHECK_PROFILES`
+** `UI_CHECK_SIBLING=1` looks in both `dev-centr/ui-check` and `dev-centr/view-check` for `ui-check` / `ui-check.exe`
+** Report schema `ui-check/report@1`, finding field `uiCheckRule`, HTML attribute `data-ui-check-ignore` (legacy `data-contrast-check-ignore` and `data-view-check-ignore` still work)
+* `link-not-distinct` and `near-identical-colors` are in the `quality` tier (warnings; they fail only with `--strict` / `--fail-on warning`), matching the built-in checker.
+
 == 2026-11-29
 
-=== view-check policy engine
+=== ui-check policy engine
 
-* Contrast Check 0.5.0 can evaluate collected measurements with https://github.com/dev-centr/view-check[`dev-centr/view-check`] (four-tier KDL ledger: `broken`, `standard`, `quality`, `advisory`). Playwright orchestration is unchanged: `--budget-ms`, carry-over, `contentPages`, `--selection`, multi-scheme runs, and focus / hover / search / fixture stepping.
-* `--engine auto` (default) uses `view-check` when the binary is on `PATH` or `--view-check-bin` / `VIEW_CHECK_BIN` is set, and falls back to the built-in checker otherwise, so CI stays green until a published `view-check` release is installed. `--engine view-check` requires the binary; `--engine builtin` forces the built-in checker.
-* Legacy `suppress` JSON/YAML entries are bridged to a temporary KDL `--exceptions` file. Native `.kdl` files are accepted via `--exceptions` (repeatable). `--fail-scope dark-and-states` layers a light-mode / default-state migration-guard waiver when the engine is `view-check`.
-* The JSON report still uses contrast-check rule ids and levels, and adds `viewCheckRule`, `tier`, `meta.engine`, and `meta.pagesFailed` (from `view-check/report@1`).
+* Contrast Check 0.5.0 can evaluate collected measurements with the https://github.com/dev-centr/view-check[`ui-check`] CLI (four-tier KDL ledger: `broken`, `standard`, `quality`, `advisory`). Playwright orchestration is unchanged: `--budget-ms`, carry-over, `contentPages`, `--selection`, multi-scheme runs, and focus / hover / search / fixture stepping.
+* `--engine auto` (default) uses `ui-check` when the binary is on `PATH` or `--ui-check-bin` / `UI_CHECK_BIN` is set, and falls back to the built-in checker otherwise, so CI stays green until a published `ui-check` release is installed. `--engine ui-check` requires the binary; `--engine builtin` forces the built-in checker.
+* Legacy `suppress` JSON/YAML entries are bridged to a temporary KDL `--exceptions` file. Native `.kdl` files are accepted via `--exceptions` (repeatable). `--fail-scope dark-and-states` layers a light-mode / default-state migration-guard waiver when the engine is `ui-check`.
+* The JSON report still uses contrast-check rule ids and levels, and adds `uiCheckRule`, `tier`, `meta.engine`, and `meta.pagesFailed` (from `ui-check/report@1`).
 
 
 == 2026-11-25
