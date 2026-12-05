@@ -50,6 +50,10 @@
     navigate: function (url) {
       return navigate(url, true)
     },
+    /** true when soft-navigating to doc would leave the page without its sidebar (404 shell); the runtime hard-loads instead */
+    needsShellReload: function (doc) {
+      return needsShellReload(doc)
+    },
   }
 
   function pageUrl (url) {
@@ -380,6 +384,42 @@
     })
   }
 
+
+  function navLinkCount (root) {
+    var menu = root && root.querySelector ? root.querySelector('.nav-container [data-panel=menu]') : null
+    return menu ? menu.querySelectorAll('a.nav-link').length : 0
+  }
+
+  function isNotFoundShell (root) {
+    var body = root && (root.body || (root.querySelector && root.querySelector('body')))
+    return !!(body && body.classList && body.classList.contains('status-404'))
+  }
+
+  /**
+   * Antora renders the 404 page without navigation: <body class="status-404">
+   * and an empty sidebar (site-nav-tree hydrates it on forest sites; plain
+   * hubs stay empty). Soft navigation keeps the live sidebar, so leaving an
+   * empty-sidebar page softly would leave the sidebar empty for the rest of
+   * the visit. When the live sidebar has no nav links but the destination
+   * does, load the destination for real so the page's own scripts build it.
+   */
+  function needsShellReload (doc) {
+    return navLinkCount(document) === 0 && navLinkCount(doc) > 0
+  }
+
+  /** The 404 body class belongs to the 404 page only; drop it once a normal page is swapped in. */
+  function syncShellClass (doc) {
+    var body = document.body
+    if (!body || !body.classList) return
+    if (isNotFoundShell(doc)) body.classList.add('status-404')
+    else body.classList.remove('status-404')
+  }
+
+  function loadShell (dest, push) {
+    if (push) window.location.assign(dest)
+    else window.location.replace(dest)
+  }
+
   function navigate (url, push) {
     var dest = pageUrl(url).href
     var ctx = { url: dest, push: !!push, navScrollY: readNavScroll() }
@@ -393,8 +433,10 @@
       .then(function (html) {
         var doc = new DOMParser().parseFromString(html, 'text/html')
         ctx.doc = doc
+        if (needsShellReload(doc)) return loadShell(dest, push)
         if (push) history.pushState({ softNav: true, docNav: true }, '', dest)
         document.title = extractTitle(doc)
+        syncShellClass(doc)
         applyRegions(doc, ctx)
       })
       .catch(function (err) {

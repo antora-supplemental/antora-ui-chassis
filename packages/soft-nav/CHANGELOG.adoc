@@ -1,5 +1,11 @@
 = Changelog
 
+== 0.2.1 - 2026-12-05
+
+* **Fix: sidebar stayed empty after a 404.** Antora renders the 404 page with an empty sidebar and `<body class="status-404">`. SoftNav keeps the live sidebar (`replaceNav` is off), so following any link from the 404 page swapped in the article but never filled the sidebar, and it stayed empty for the rest of the visit. When the live sidebar has no nav links and the destination does, `navigate()` now hard-loads the destination (`location.assign`, or `replace` on Back/Forward) so the page's own scripts build the nav. Sites where something already hydrates the 404 sidebar (site-nav-tree) keep the soft swap.
+* The `status-404` body class is dropped when a normal page is swapped in.
+* `SoftNav.needsShellReload(doc)` exposes the check.
+
 == 0.2.0 - 2026-10-24
 
 * **Breaking:** lifecycle moves to the general bus: `UiBus.events.on('nav:before' | 'nav:loaded' | 'nav:failed', fn)`. `SoftNav.on` and the `soft-nav:*` / `doc-nav:loaded` DOM events are removed, with no aliases. The extension injects `ui-bus.js` ahead of `soft-nav.js`.

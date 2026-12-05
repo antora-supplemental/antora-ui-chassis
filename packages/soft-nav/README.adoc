@@ -28,6 +28,7 @@ UiBus.events.on('nav:failed', (ctx) => {})  // { url, error }; a hard load follo
 * `SoftNav.registerRegion({ id, extract(doc), apply(fresh, ctx) })`
 * `SoftNav.navigate(url)`
 * `SoftNav.transition`: `'none'` (default) or `'crossfade'`
+* `SoftNav.needsShellReload(doc)`: true when the live sidebar is empty (the Antora 404 page) and the fetched page has one. `navigate()` then hard-loads that page instead of swapping regions, because the nav is not a swapped region by default.
 
 Built-in regions: `mast`, `nav`, `article`. Persistent chrome (search, dock) is not swapped; it follows the page through `page-state` values on the bus.
 

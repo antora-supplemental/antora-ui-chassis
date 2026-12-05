@@ -1,6 +1,6 @@
 {
   "name": "@antora-supplemental/soft-nav",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "antoraRegistry": {
     "title": "Soft Navigation",
     "antora": "3",
