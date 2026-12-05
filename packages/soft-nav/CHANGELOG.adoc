@@ -1,5 +1,9 @@
 = Changelog
 
+== 0.1.5 — 2026-12-05
+
+* **Fix: favicon and Lunr search results 404 after a depth-changing soft navigation.** Relative `href`s on `head link[rel*="icon"]` and on anchors inside `.search-result-dropdown-menu` (including hits Lunr appends after init) are frozen to root-relative paths against the document-load URL, the same way nav and header brand links already were. An observer on the search dropdown — or on `#search-input`'s parent, or `.search`, when the dropdown is not in the DOM yet — rewrites hits as they appear and skips absolute, root-relative, hash, and scheme URLs.
+
 == 0.1.4 — 2026-12-05
 
 * **Fix: sidebar stayed empty or broken after a 404.** Clicks on `<body class="status-404">` are no longer intercepted (avoiding double-fetching and ensuring real page load), and `SoftNav.needsShellReload(doc)` forces a full reload whenever crossing into or out of a `status-404` shell (including `site-nav-tree`-hydrated 404s whose `site.js` toggles, `body.article` class, TOC aside, and `pagesComposed` scripts are absent) or leaving an empty-sidebar page for one with nav links.
