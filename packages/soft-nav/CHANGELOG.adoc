@@ -1,5 +1,12 @@
 = Changelog
 
+== 0.1.4 — 2026-12-05
+
+* **Fix: sidebar stayed empty or broken after a 404.** Clicks on `<body class="status-404">` are no longer intercepted (avoiding double-fetching and ensuring real page load), and `SoftNav.needsShellReload(doc)` forces a full reload whenever crossing into or out of a `status-404` shell (including `site-nav-tree`-hydrated 404s whose `site.js` toggles, `body.article` class, TOC aside, and `pagesComposed` scripts are absent) or leaving an empty-sidebar page for one with nav links.
+* **Fix: cross-component and cross-version navigation on subpath-hosted hubs.** `componentName()` now strips the site base prefix detected from `[data-site-root-path]` / `#site-script[data-ui-root-path]` (e.g. `/docs/`), and `needsShellReload(doc)` reloads non-forest hubs whenever `.nav-container`'s `data-component` or `data-version` changes.
+* **Fix: plain-hub relative sidebar and header brand links broke after depth changes.** Relative `href`s in `.nav-container [data-panel=menu]` and `.header .navbar-brand` are frozen to root-relative pathnames at init before `pushState`, and `markNavCurrentByUrl()` expands ancestor `.is-current-path` items on plain hubs.
+* **Fix: navigation edge cases.** Check for missing article content before `history.pushState`, adopt `res.url` on HTTP redirects, fall back via `location.replace` on failed `popstate`, and ignore modifier-key / non-primary clicks.
+
 == 0.1.3 — 2026-10-21
 
 * **Single SoftNav script tag:** `appendFooterScriptAfter` checks both `footer-scripts` and `footer-content` before insert (fixes duplicate listeners when hubs reference soft-nav in `footer-content`).

@@ -16,6 +16,8 @@
  *   SoftNav.on('before'|'loaded'|'failed', handler) -> unsubscribe
  *   SoftNav.registerRegion({ id, extract(doc), apply(fresh, ctx) })
  *   SoftNav.navigate(url)
+ *   SoftNav.needsShellReload(doc)
+ *   SoftNav.needsShellReload(doc)
  *   SoftNav.transition = 'none' | 'crossfade'  (default: none — DeepWiki-like)
  *   SoftNav.replaceNav = false | true          (default: false — patch currents)
  *   SoftNav.crossComponentForest = true | false | 'auto'  (default: 'auto')
@@ -69,10 +71,41 @@
     navigate: function (url) {
       return navigate(url, true)
     },
+    needsShellReload: function (doc) {
+      return needsShellReload(doc)
+    },
   }
 
   function pageUrl (url) {
     return new URL(url, window.location.href)
+  }
+
+  var initialHref = window.location.href
+  var cachedSiteBasePrefix = null
+
+  function siteBasePrefix () {
+    if (cachedSiteBasePrefix !== null) return cachedSiteBasePrefix
+    try {
+      var searchEl = document.querySelector && document.querySelector('[data-site-root-path]')
+      if (searchEl) {
+        var siteRoot = searchEl.getAttribute('data-site-root-path')
+        if (siteRoot !== null) {
+          var sp = new URL((siteRoot.replace(/\/+$/, '') || '') + '/', initialHref).pathname
+          cachedSiteBasePrefix = sp.charAt(sp.length - 1) === '/' ? sp : sp + '/'
+          return cachedSiteBasePrefix
+        }
+      }
+      var siteEl = document.getElementById && document.getElementById('site-script')
+      var uiRoot = siteEl && siteEl.getAttribute('data-ui-root-path')
+      if (uiRoot) {
+        var uiPath = new URL(uiRoot.replace(/\/+$/, '') + '/', initialHref).pathname
+        var segs = uiPath.split('/').filter(Boolean)
+        segs.pop()
+        cachedSiteBasePrefix = segs.length ? '/' + segs.join('/') + '/' : '/'
+        return cachedSiteBasePrefix
+      }
+    } catch (e) { /* fall through */ }
+    return '/'
   }
 
   function sameOrigin (url) {
@@ -93,7 +126,13 @@
 
   function componentName (url) {
     try {
-      var parts = pageUrl(url).pathname.split('/').filter(Boolean)
+      var path = pageUrl(url).pathname
+      var prefix = siteBasePrefix()
+      if (prefix !== '/') {
+        if (path.indexOf(prefix) !== 0) return ''
+        path = path.slice(prefix.length)
+      }
+      var parts = path.split('/').filter(Boolean)
       return parts[0] || ''
     } catch (e) {
       return ''
@@ -101,7 +140,9 @@
   }
 
   function sameComponent (url) {
-    return componentName(url) === componentName(window.location.href)
+    var a = componentName(url)
+    var b = componentName(window.location.href)
+    return !!(a && b && a === b)
   }
 
   function navForestMenuLink (a) {
@@ -121,6 +162,20 @@
     var menu = document.querySelector('.nav-container [data-panel=menu]')
     if (!menu) return false
     return menu.querySelectorAll('li.nav-item[data-depth="0"]').length > 1
+  }
+
+  function targetInForest (url) {
+    if (!siteForestEnabled()) return false
+    var targetComp = componentName(url)
+    if (!targetComp) return false
+    var menu = document.querySelector('.nav-container [data-panel=menu]')
+    if (!menu) return false
+    var roots = menu.querySelectorAll('li.nav-item[data-depth="0"] > a.nav-link')
+    for (var i = 0; i < roots.length; i++) {
+      var href = resolveForestNavHref(roots[i])
+      if (href && componentName(href) === targetComp) return true
+    }
+    return false
   }
 
   function resolveForestNavHref (a) {
@@ -168,6 +223,38 @@
         }
       })
     })
+  }
+
+  /**
+   * Freeze relative hrefs inside persistent chrome (live nav panel & header brand)
+   * against the initial document URL before pushState changes directory depth.
+   */
+  function freezePersistentRelativeHrefs () {
+    var base
+    try {
+      base = new URL(initialHref)
+    } catch (e) {
+      return
+    }
+    function freezeAnchor (a) {
+      if (!a || !a.getAttribute) return
+      var raw = a.getAttribute('href')
+      if (!raw || raw.charAt(0) === '#' || raw.charAt(0) === '/' || /^[a-z][a-z0-9+.-]*:/i.test(raw)) {
+        return
+      }
+      try {
+        var resolved = new URL(raw, base)
+        if (resolved.origin !== base.origin) return
+        a.setAttribute('href', resolved.pathname + resolved.search + resolved.hash)
+      } catch (e) { /* leave as-is */ }
+    }
+    var panel = document.querySelector('.nav-container [data-panel=menu]')
+    if (panel && panel.querySelectorAll) {
+      ;[].forEach.call(panel.querySelectorAll('a[href]'), freezeAnchor)
+    }
+    if (document.querySelectorAll) {
+      ;[].forEach.call(document.querySelectorAll('.header .navbar-brand a[href]'), freezeAnchor)
+    }
   }
 
   function bindBreadcrumbDropdowns (scope) {
@@ -270,7 +357,18 @@
     menu.querySelectorAll('.nav-item.is-current-page').forEach(function (el) {
       el.classList.remove('is-current-page')
     })
-    matches[0].classList.add('is-current-page')
+    menu.querySelectorAll('.nav-item.is-current-path').forEach(function (el) {
+      el.classList.remove('is-current-path')
+    })
+    var best = matches[0]
+    best.classList.add('is-current-page', 'is-active')
+    var node = best.parentNode
+    while (node && !(node.classList && node.classList.contains('nav-menu'))) {
+      if (node.tagName === 'LI' && node.classList.contains('nav-item')) {
+        node.classList.add('is-active', 'is-current-path')
+      }
+      node = node.parentNode
+    }
   }
 
   SoftNav.registerRegion({
@@ -298,8 +396,6 @@
       if (!fresh) return
       var panel = document.querySelector('.nav-container [data-panel=menu]')
       if (!panel) return
-      // Forest nav HTML is identical across pages — keep the live DOM (no flash)
-      // and retarget is-current-page. Opt into full replace with SoftNav.replaceNav.
       if (!SoftNav.replaceNav && panel.querySelector('nav.nav-menu')) {
         markNavCurrentByUrl(ctx.url)
         if (typeof ctx.navScrollY === 'number') writeNavScroll(ctx.navScrollY)
@@ -336,7 +432,7 @@
         document.querySelector('main.article') ||
         document.querySelector('article.doc')
       if (!articleHost || !fresh) {
-        window.location.href = ctx.url
+        loadShell(ctx.url, ctx.push)
         return
       }
       var node = document.importNode(fresh, true)
@@ -385,6 +481,59 @@
     })
   }
 
+  function navLinkCount (root) {
+    var menu = root && root.querySelector ? root.querySelector('.nav-container [data-panel=menu]') : null
+    return menu ? menu.querySelectorAll('a.nav-link').length : 0
+  }
+
+  function isNotFoundShell (root) {
+    var body = root && (root.body || (root.querySelector && root.querySelector('body')))
+    return !!(body && body.classList && body.classList.contains('status-404'))
+  }
+
+  function navShellIdentity (root) {
+    var nc = root && root.querySelector ? root.querySelector('.nav-container') : null
+    if (!nc || typeof nc.hasAttribute !== 'function' || !nc.hasAttribute('data-component')) return null
+    return (nc.getAttribute('data-component') || '') + '\0' + (nc.getAttribute('data-version') || '')
+  }
+
+  /**
+   * True when keeping the live document shell would leave a broken/wrong sidebar
+   * or missing page chrome:
+   * - crossing into or out of Antora's 404 shell (even when site-nav-tree
+   *   hydrated links into 404.html, site.js toggle bindings, body.article, and
+   *   contentCatalog-injected scripts like soft-nav-page-toc/linkinator are absent);
+   * - leaving an empty-sidebar page for one with nav links;
+   * - switching Antora component or version on a non-forest hub.
+   */
+  function needsShellReload (doc) {
+    if (isNotFoundShell(document) !== isNotFoundShell(doc)) return true
+    if (navLinkCount(document) === 0 && navLinkCount(doc) > 0) return true
+    if (!siteForestEnabled()) {
+      var liveId = navShellIdentity(document)
+      var destId = navShellIdentity(doc)
+      if (liveId !== destId) return true
+    }
+    return false
+  }
+
+  function loadShell (dest, push) {
+    if (push) window.location.assign(dest)
+    else window.location.replace(dest)
+  }
+
+  function resolveFinalUrl (dest, resUrl) {
+    if (!resUrl) return dest
+    try {
+      var orig = new URL(dest)
+      var fin = new URL(resUrl)
+      if (orig.hash && !fin.hash) fin.hash = orig.hash
+      return fin.href
+    } catch (e) {
+      return resUrl
+    }
+  }
+
   function navigate (url, push) {
     var dest = pageUrl(url).href
     var ctx = { url: dest, push: !!push, navScrollY: readNavScroll() }
@@ -393,18 +542,24 @@
     return fetch(dest, { credentials: 'same-origin' })
       .then(function (res) {
         if (!res.ok) throw new Error('fetch failed')
+        if (res.redirected && res.url) {
+          dest = resolveFinalUrl(dest, res.url)
+          ctx.url = dest
+        }
         return res.text()
       })
       .then(function (html) {
         var doc = new DOMParser().parseFromString(html, 'text/html')
         ctx.doc = doc
+        if (needsShellReload(doc)) return loadShell(dest, push)
+        if (regions.article && !regions.article.extract(doc)) return loadShell(dest, push)
         if (push) history.pushState({ softNav: true, docNav: true }, '', dest)
         document.title = extractTitle(doc)
         applyRegions(doc, ctx)
       })
       .catch(function (err) {
         emit('failed', { url: dest, error: err })
-        window.location.href = dest
+        loadShell(dest, push)
       })
   }
 
@@ -417,6 +572,8 @@
     document.querySelector('article.doc')
   if (!root || !articleHost) return
 
+  freezePersistentRelativeHrefs()
+
   function markNavCurrentFromLink (a) {
     var li = a && a.closest && a.closest('li.nav-item')
     var menu = document.querySelector('.nav-container [data-panel=menu]')
@@ -428,13 +585,15 @@
     if (typeof window.siteNavTreeCurrent === 'function') window.siteNavTreeCurrent()
   }
 
-  // Capture on document, not bubble on .body: Antora Default UI (01-nav.js)
-  // registers a click stopPropagation on .nav-container, so bubble-phase
-  // listeners above the nav never see tree clicks (hard page load instead).
+  function hasClickModifier (ev) {
+    return !!(ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || (ev.button && ev.button !== 0))
+  }
+
   document.addEventListener('click', function (ev) {
-    if (!ev.target || !ev.target.closest) return
+    if (!ev.target || !ev.target.closest || hasClickModifier(ev)) return
+    if (isNotFoundShell(document)) return
     var a = ev.target.closest('a')
-    if (!a || ev.defaultPrevented || a.target === '_blank' || a.hasAttribute('download')) return
+    if (!a || ev.defaultPrevented || a.target === '_blank' || a.hasAttribute('download') || a.getAttribute('data-soft-nav') === 'false') return
     var href = a.getAttribute('href')
     if (!href || href.charAt(0) === '#') return
     if (sameOrigin(a.href) && samePath(a.href)) {
@@ -447,7 +606,7 @@
     var forestNav = navForestMenuLink(a) && siteForestEnabled()
     var destHref = forestNav ? resolveForestNavHref(a) : a.href
     if (!sameOrigin(destHref)) return
-    if (!sameComponent(destHref) && !forestNav) {
+    if (!sameComponent(destHref) && !forestNav && !targetInForest(destHref)) {
       if (a.closest('.nav-container') && typeof window.siteNavTreeSaveScroll === 'function') {
         window.siteNavTreeSaveScroll()
       }
