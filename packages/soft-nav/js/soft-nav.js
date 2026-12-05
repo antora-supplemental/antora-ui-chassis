@@ -50,7 +50,7 @@
     navigate: function (url) {
       return navigate(url, true)
     },
-    /** true when soft-navigating to doc would leave the page without its sidebar (404 shell); the runtime hard-loads instead */
+    /** true when soft-navigating to doc would leave a broken/wrong shell or sidebar; the runtime hard-loads instead */
     needsShellReload: function (doc) {
       return needsShellReload(doc)
     },
@@ -58,6 +58,39 @@
 
   function pageUrl (url) {
     return new URL(url, window.location.href)
+  }
+
+  var initialHref = window.location.href
+  var cachedSiteBasePrefix = null
+
+  /**
+   * Resolve the site root pathname prefix (e.g. '/docs/' on subpath-hosted hubs,
+   * '/' on root-hosted sites) against the initial document URL before pushState
+   * mutates window.location.href.
+   */
+  function siteBasePrefix () {
+    if (cachedSiteBasePrefix !== null) return cachedSiteBasePrefix
+    try {
+      var searchEl = document.querySelector && document.querySelector('[data-site-root-path]')
+      if (searchEl) {
+        var siteRoot = searchEl.getAttribute('data-site-root-path')
+        if (siteRoot !== null) {
+          var sp = new URL((siteRoot.replace(/\/+$/, '') || '') + '/', initialHref).pathname
+          cachedSiteBasePrefix = sp.charAt(sp.length - 1) === '/' ? sp : sp + '/'
+          return cachedSiteBasePrefix
+        }
+      }
+      var siteEl = document.getElementById && document.getElementById('site-script')
+      var uiRoot = siteEl && siteEl.getAttribute('data-ui-root-path')
+      if (uiRoot) {
+        var uiPath = new URL(uiRoot.replace(/\/+$/, '') + '/', initialHref).pathname
+        var segs = uiPath.split('/').filter(Boolean)
+        segs.pop()
+        cachedSiteBasePrefix = segs.length ? '/' + segs.join('/') + '/' : '/'
+        return cachedSiteBasePrefix
+      }
+    } catch (e) { /* fall through */ }
+    return '/'
   }
 
   function sameOrigin (url) {
@@ -78,7 +111,13 @@
 
   function componentName (url) {
     try {
-      var parts = pageUrl(url).pathname.split('/').filter(Boolean)
+      var path = pageUrl(url).pathname
+      var prefix = siteBasePrefix()
+      if (prefix !== '/') {
+        if (path.indexOf(prefix) !== 0) return ''
+        path = path.slice(prefix.length)
+      }
+      var parts = path.split('/').filter(Boolean)
       return parts[0] || ''
     } catch (e) {
       return ''
@@ -86,7 +125,9 @@
   }
 
   function sameComponent (url) {
-    return componentName(url) === componentName(window.location.href)
+    var a = componentName(url)
+    var b = componentName(window.location.href)
+    return !!(a && b && a === b)
   }
 
   function navForestMenuLink (a) {
@@ -167,6 +208,38 @@
         }
       })
     })
+  }
+
+  /**
+   * Freeze relative hrefs inside persistent chrome (live nav panel & header brand)
+   * against the initial document URL before pushState changes directory depth.
+   */
+  function freezePersistentRelativeHrefs () {
+    var base
+    try {
+      base = new URL(initialHref)
+    } catch (e) {
+      return
+    }
+    function freezeAnchor (a) {
+      if (!a || !a.getAttribute) return
+      var raw = a.getAttribute('href')
+      if (!raw || raw.charAt(0) === '#' || raw.charAt(0) === '/' || /^[a-z][a-z0-9+.-]*:/i.test(raw)) {
+        return
+      }
+      try {
+        var resolved = new URL(raw, base)
+        if (resolved.origin !== base.origin) return
+        a.setAttribute('href', resolved.pathname + resolved.search + resolved.hash)
+      } catch (e) { /* leave as-is */ }
+    }
+    var panel = document.querySelector('.nav-container [data-panel=menu]')
+    if (panel && panel.querySelectorAll) {
+      ;[].forEach.call(panel.querySelectorAll('a[href]'), freezeAnchor)
+    }
+    if (document.querySelectorAll) {
+      ;[].forEach.call(document.querySelectorAll('.header .navbar-brand a[href]'), freezeAnchor)
+    }
   }
 
   function bindBreadcrumbDropdowns (scope) {
@@ -269,7 +342,18 @@
     menu.querySelectorAll('.nav-item.is-current-page').forEach(function (el) {
       el.classList.remove('is-current-page')
     })
-    matches[0].classList.add('is-current-page')
+    menu.querySelectorAll('.nav-item.is-current-path').forEach(function (el) {
+      el.classList.remove('is-current-path')
+    })
+    var best = matches[0]
+    best.classList.add('is-current-page', 'is-active')
+    var node = best.parentNode
+    while (node && !(node.classList && node.classList.contains('nav-menu'))) {
+      if (node.tagName === 'LI' && node.classList.contains('nav-item')) {
+        node.classList.add('is-active', 'is-current-path')
+      }
+      node = node.parentNode
+    }
   }
 
   SoftNav.registerRegion({
@@ -297,8 +381,6 @@
       if (!fresh) return
       var panel = document.querySelector('.nav-container [data-panel=menu]')
       if (!panel) return
-      // Forest nav HTML is identical across pages — keep the live DOM (no flash)
-      // and retarget is-current-page. Opt into full replace with SoftNav.replaceNav.
       if (!SoftNav.replaceNav && panel.querySelector('nav.nav-menu')) {
         markNavCurrentByUrl(ctx.url)
         if (typeof ctx.navScrollY === 'number') writeNavScroll(ctx.navScrollY)
@@ -335,7 +417,7 @@
         document.querySelector('main.article') ||
         document.querySelector('article.doc')
       if (!articleHost || !fresh) {
-        window.location.href = ctx.url
+        loadShell(ctx.url, ctx.push)
         return
       }
       var node = document.importNode(fresh, true)
@@ -384,7 +466,6 @@
     })
   }
 
-
   function navLinkCount (root) {
     var menu = root && root.querySelector ? root.querySelector('.nav-container [data-panel=menu]') : null
     return menu ? menu.querySelectorAll('a.nav-link').length : 0
@@ -395,29 +476,47 @@
     return !!(body && body.classList && body.classList.contains('status-404'))
   }
 
-  /**
-   * Antora renders the 404 page without navigation: <body class="status-404">
-   * and an empty sidebar (site-nav-tree hydrates it on forest sites; plain
-   * hubs stay empty). Soft navigation keeps the live sidebar, so leaving an
-   * empty-sidebar page softly would leave the sidebar empty for the rest of
-   * the visit. When the live sidebar has no nav links but the destination
-   * does, load the destination for real so the page's own scripts build it.
-   */
-  function needsShellReload (doc) {
-    return navLinkCount(document) === 0 && navLinkCount(doc) > 0
+  function navShellIdentity (root) {
+    var nc = root && root.querySelector ? root.querySelector('.nav-container') : null
+    if (!nc || typeof nc.hasAttribute !== 'function' || !nc.hasAttribute('data-component')) return null
+    return (nc.getAttribute('data-component') || '') + '\0' + (nc.getAttribute('data-version') || '')
   }
 
-  /** The 404 body class belongs to the 404 page only; drop it once a normal page is swapped in. */
-  function syncShellClass (doc) {
-    var body = document.body
-    if (!body || !body.classList) return
-    if (isNotFoundShell(doc)) body.classList.add('status-404')
-    else body.classList.remove('status-404')
+  /**
+   * True when keeping the live document shell would leave a broken/wrong sidebar
+   * or missing page chrome:
+   * - crossing into or out of Antora's 404 shell (even when site-nav-tree
+   *   hydrated links into 404.html, site.js toggle bindings, body.article, and
+   *   contentCatalog-injected scripts like soft-nav-page-toc/linkinator are absent);
+   * - leaving an empty-sidebar page for one with nav links;
+   * - switching Antora component or version on a non-forest hub.
+   */
+  function needsShellReload (doc) {
+    if (isNotFoundShell(document) !== isNotFoundShell(doc)) return true
+    if (navLinkCount(document) === 0 && navLinkCount(doc) > 0) return true
+    if (!siteForestEnabled()) {
+      var liveId = navShellIdentity(document)
+      var destId = navShellIdentity(doc)
+      if (liveId !== destId) return true
+    }
+    return false
   }
 
   function loadShell (dest, push) {
     if (push) window.location.assign(dest)
     else window.location.replace(dest)
+  }
+
+  function resolveFinalUrl (dest, resUrl) {
+    if (!resUrl) return dest
+    try {
+      var orig = new URL(dest)
+      var fin = new URL(resUrl)
+      if (orig.hash && !fin.hash) fin.hash = orig.hash
+      return fin.href
+    } catch (e) {
+      return resUrl
+    }
   }
 
   function navigate (url, push) {
@@ -428,20 +527,24 @@
     return fetch(dest, { credentials: 'same-origin' })
       .then(function (res) {
         if (!res.ok) throw new Error('fetch failed')
+        if (res.redirected && res.url) {
+          dest = resolveFinalUrl(dest, res.url)
+          ctx.url = dest
+        }
         return res.text()
       })
       .then(function (html) {
         var doc = new DOMParser().parseFromString(html, 'text/html')
         ctx.doc = doc
         if (needsShellReload(doc)) return loadShell(dest, push)
+        if (regions.article && !regions.article.extract(doc)) return loadShell(dest, push)
         if (push) history.pushState({ softNav: true, docNav: true }, '', dest)
         document.title = extractTitle(doc)
-        syncShellClass(doc)
         applyRegions(doc, ctx)
       })
       .catch(function (err) {
         emit('failed', { url: dest, error: err })
-        window.location.href = dest
+        loadShell(dest, push)
       })
   }
 
@@ -454,6 +557,8 @@
     document.querySelector('article.doc')
   if (!root || !articleHost) return
 
+  freezePersistentRelativeHrefs()
+
   function markNavCurrentFromLink (a) {
     var li = a && a.closest && a.closest('li.nav-item')
     var menu = document.querySelector('.nav-container [data-panel=menu]')
@@ -465,11 +570,16 @@
     if (typeof window.siteNavTreeCurrent === 'function') window.siteNavTreeCurrent()
   }
 
+  function hasClickModifier (ev) {
+    return !!(ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || (ev.button && ev.button !== 0))
+  }
+
   // Capture on document, not bubble on .body: Antora Default UI (01-nav.js)
   // registers a click stopPropagation on .nav-container, so bubble-phase
   // listeners above the nav never see tree clicks (hard page load instead).
   document.addEventListener('click', function (ev) {
-    if (!ev.target || !ev.target.closest) return
+    if (!ev.target || !ev.target.closest || hasClickModifier(ev)) return
+    if (isNotFoundShell(document)) return
     var a = ev.target.closest('a')
     if (!a || ev.defaultPrevented || a.target === '_blank' || a.hasAttribute('download') || a.getAttribute('data-soft-nav') === 'false') return
     var href = a.getAttribute('href')
