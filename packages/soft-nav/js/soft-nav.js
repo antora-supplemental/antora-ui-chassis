@@ -211,8 +211,9 @@
   }
 
   /**
-   * Freeze relative hrefs inside persistent chrome (live nav panel & header brand)
-   * against the initial document URL before pushState changes directory depth.
+   * Freeze relative hrefs inside persistent chrome (live nav panel, header brand,
+   * document icons, and Lunr search results) against the initial document URL
+   * before pushState changes directory depth.
    */
   function freezePersistentRelativeHrefs () {
     var base
@@ -221,8 +222,8 @@
     } catch (e) {
       return
     }
-    function freezeAnchor (a) {
-      if (!a || !a.getAttribute) return
+    function freezeHref (a) {
+      if (!a || !a.getAttribute || !a.setAttribute) return
       var raw = a.getAttribute('href')
       if (!raw || raw.charAt(0) === '#' || raw.charAt(0) === '/' || /^[a-z][a-z0-9+.-]*:/i.test(raw)) {
         return
@@ -230,15 +231,39 @@
       try {
         var resolved = new URL(raw, base)
         if (resolved.origin !== base.origin) return
-        a.setAttribute('href', resolved.pathname + resolved.search + resolved.hash)
+        var next = resolved.pathname + resolved.search + resolved.hash
+        if (next !== raw) a.setAttribute('href', next)
       } catch (e) { /* leave as-is */ }
     }
     var panel = document.querySelector('.nav-container [data-panel=menu]')
     if (panel && panel.querySelectorAll) {
-      ;[].forEach.call(panel.querySelectorAll('a[href]'), freezeAnchor)
+      ;[].forEach.call(panel.querySelectorAll('a[href]'), freezeHref)
     }
     if (document.querySelectorAll) {
-      ;[].forEach.call(document.querySelectorAll('.header .navbar-brand a[href]'), freezeAnchor)
+      ;[].forEach.call(document.querySelectorAll('.header .navbar-brand a[href]'), freezeHref)
+      ;[].forEach.call(document.querySelectorAll('head link[rel*="icon"][href]'), freezeHref)
+    }
+    function canQuery (el) {
+      return !!(el && el.querySelectorAll)
+    }
+    var searchMenu = document.querySelector('.search-result-dropdown-menu')
+    var searchInput = document.getElementById && document.getElementById('search-input')
+    var searchParent = searchInput && searchInput.parentNode
+    var searchBox = document.querySelector('.search')
+    var searchScope = canQuery(searchMenu) ? searchMenu : (canQuery(searchParent) ? searchParent : (canQuery(searchBox) ? searchBox : null))
+    if (!searchScope) return
+    var freezeSearchLinks = function () {
+      try {
+        var links = searchScope.querySelectorAll('.search-result-dropdown-menu a[href]')
+        if ((!links || !links.length) && canQuery(searchMenu)) links = searchMenu.querySelectorAll('a[href]')
+        if (links) ;[].forEach.call(links, freezeHref)
+      } catch (e) { /* leave hrefs as-is */ }
+    }
+    freezeSearchLinks()
+    if (typeof MutationObserver === 'function') {
+      try {
+        new MutationObserver(freezeSearchLinks).observe(searchScope, { childList: true, subtree: true })
+      } catch (e) { /* hits already in the tree stay frozen */ }
     }
   }
 
