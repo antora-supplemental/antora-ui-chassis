@@ -23,7 +23,7 @@ antora:
 * `site.keys.dark_mode_navbar` keeps working; prefer the `navbar` option.
 * Users keep their saved choice (same `localStorage` keys).
 * Custom CSS: rename `valentus-theme-animating` / `valentus-theme-vt` to `color-scheme-animating` / `color-scheme-vt`.
-* `<themed-svg>` is no longer included: add `@dev-centr/themed-svg` if you used it.
+* `<themed-svg>` is no longer included: add `@devcentr/themed-svg` if you used it.
 * Want the toggle in the footer? `toggle_placement: footer`.
 
 === The deprecation warning

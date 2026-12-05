@@ -47,6 +47,6 @@ antora:
 
 == Not carried over from 1.x
 
-* `js/themed-svg-element.js` (the `<themed-svg>` upgrade) is not dark mode and is not included. Use link:https://www.npmjs.com/package/@dev-centr/themed-svg[`@dev-centr/themed-svg`].
+* `js/themed-svg-element.js` (the `<themed-svg>` upgrade) is not dark mode and is not included. Use link:https://www.npmjs.com/package/@devcentr/themed-svg[`@devcentr/themed-svg`].
 * The VCS header icons partial (`header-content.hbs`) is not included; the toggle is created in `.navbar-end` or placed by your UI.
 * No warning is logged: 2.x is the supported line.

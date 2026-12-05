@@ -129,7 +129,7 @@ The chassis packages (light-dark-mode for the mechanism since color-scheme 0.3.0
 
 | VCS icons and themed-SVG upgrade bundled in the old overlay
 | (not dark mode)
-| `vcs-icons` ui-module (Valentus) and `@dev-centr/themed-svg`
+| `vcs-icons` ui-module (Valentus) and `@devcentr/themed-svg`
 | out of scope
 |===
 
