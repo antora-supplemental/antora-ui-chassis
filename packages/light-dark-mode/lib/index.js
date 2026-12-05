@@ -61,6 +61,15 @@ function attrJson (value) {
   return JSON.stringify(value).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+const TRANSITIONS = ['css', 'view', 'none']
+
+/** Switch animation: css (default, page stays interactive), view (root View Transition) or none. */
+function transitionOf (config) {
+  const v = config.transition === undefined || config.transition === null ? 'css' : String(config.transition)
+  if (!TRANSITIONS.includes(v)) throw new Error(`light-dark-mode: transition must be css, view or none, got '${v}'`)
+  return v
+}
+
 function placementOf (config) {
   const v = config.togglePlacement === undefined ? 'navbar' : String(config.togglePlacement)
   if (!['navbar', 'footer'].includes(v)) throw new Error(`light-dark-mode: toggle_placement must be navbar or footer, got '${v}'`)
@@ -139,7 +148,9 @@ function injectFooter (uiCatalog, config = {}) {
   if (partials.some((f) => FOOT_STEMS.includes(f.stem) && bodyOf(f).includes('js/light-dark-mode.js'))) return true
   const toggle = config.toggle === 'placed' ? 'placed' : 'auto'
   const where = placementOf(config)
-  const tag = `<script src="{{{uiRootPath}}}/js/light-dark-mode.js" data-light-dark-mode-toggle="${toggle}" data-light-dark-mode-placement="${where}" data-light-dark-mode-labels='${attrJson(labelsOf(config))}' defer></script>`
+  const transition = transitionOf(config)
+  const transitionAttr = transition === 'css' ? '' : ` data-light-dark-mode-transition="${transition}"`
+  const tag = `<script src="{{{uiRootPath}}}/js/light-dark-mode.js" data-light-dark-mode-toggle="${toggle}" data-light-dark-mode-placement="${where}" data-light-dark-mode-labels='${attrJson(labelsOf(config))}'${transitionAttr} defer></script>`
   return insertFooterTag(uiCatalog, tag, ['js/color-scheme.js', 'ui-bus.js', 'site.js'])
 }
 
@@ -175,3 +186,4 @@ module.exports.injectFooter = injectFooter
 module.exports.followsSystem = followsSystem
 module.exports.partialsFor = partialsFor
 module.exports.labelsOf = labelsOf
+module.exports.transitionOf = transitionOf

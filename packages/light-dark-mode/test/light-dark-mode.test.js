@@ -62,6 +62,22 @@ describe('Antora extension', () => {
   })
 })
 
+describe('transition option', () => {
+  const { transitionOf } = require('../lib/index.js')
+  it('is css by default and only adds the attribute for view or none', () => {
+    assert.equal(transitionOf({}), 'css')
+    const c = catalog({ 'head-meta': '<meta x>', 'footer-scripts': '<script src="site.js"></script>' })
+    assert.ok(ensureLightDarkMode(c, '_', {}))
+    assert.doesNotMatch(c.partial('footer-scripts'), /data-light-dark-mode-transition/)
+    const v = catalog({ 'head-meta': '<meta x>', 'footer-scripts': '<script src="site.js"></script>' })
+    assert.ok(ensureLightDarkMode(v, '_', { transition: 'view' }))
+    assert.match(v.partial('footer-scripts'), /data-light-dark-mode-labels='[^']*' data-light-dark-mode-transition="view" defer/)
+  })
+  it('rejects unknown values', () => {
+    assert.throws(() => transitionOf({ transition: 'spin' }), /transition must be css, view or none/)
+  })
+})
+
 describe('CSS', () => {
   it('sets no color values', () => {
     const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'light-dark-mode.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
@@ -69,7 +85,7 @@ describe('CSS', () => {
   })
 })
 
-function sandbox ({ store = {}, systemDark = false, follow = true, button = null } = {}) {
+function sandbox ({ store = {}, systemDark = false, follow = true, button = null, transition = null, withViewTransition = false } = {}) {
   const classes = new Set()
   const attrs = {}
   const html = {
@@ -95,7 +111,8 @@ function sandbox ({ store = {}, systemDark = false, follow = true, button = null
       removeItem: (k) => { delete store[k] },
     },
     document: {
-      documentElement: html, readyState: 'complete', currentScript: null,
+      documentElement: html, readyState: 'complete',
+      currentScript: transition === null ? null : { getAttribute: (k) => (k === 'data-light-dark-mode-transition' ? transition : null) },
       querySelector: (q) => (q.includes('follow-system') && !follow ? { content: 'off' } : null),
       getElementById: (id) => (id === 'theme-toggle' ? button : null), addEventListener: () => {},
       querySelectorAll: () => [],
@@ -105,10 +122,57 @@ function sandbox ({ store = {}, systemDark = false, follow = true, button = null
   ctx.window = ctx
   ctx.window.matchMedia = mq
   ctx.window.addEventListener = () => {}
+  const transitions = []
+  if (withViewTransition) {
+    ctx.document.startViewTransition = (update) => {
+      transitions.push('view')
+      update()
+      return { finished: { finally: () => {} } }
+    }
+  }
   vm.createContext(ctx)
   const run = (file) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', file), 'utf8'), ctx)
-  return { ctx, classes, attrs, store, run, mqs, setSystem: (d) => { mqs.forEach((m) => { if (m.listeners) m.matches = d }); mqs.forEach((m) => m.listeners.forEach((fn) => fn())) } }
+  return { ctx, classes, attrs, store, run, mqs, transitions, setSystem: (d) => { mqs.forEach((m) => { if (m.listeners) m.matches = d }); mqs.forEach((m) => m.listeners.forEach((fn) => fn())) } }
 }
+
+describe('switch animation', () => {
+  function toggled (opts) {
+    const s = sandbox({ withViewTransition: true, ...opts })
+    s.run('light-dark-mode-head.js')
+    s.run('light-dark-mode.js')
+    // the runtime adds the class synchronously; capture what is set right after the click
+    const seen = new Set()
+    const add = s.classes.add.bind(s.classes)
+    s.classes.add = (c) => { seen.add(c); return add(c) }
+    s.ctx.LightDarkMode.toggle()
+    return { s, seen }
+  }
+  it('defaults to the CSS cross-fade, never a root View Transition (keeps the toggle hoverable and clickable)', () => {
+    const { s, seen } = toggled({})
+    assert.equal(s.ctx.LightDarkMode.transition(), 'css')
+    assert.deepEqual(s.transitions, [])
+    assert.ok(seen.has('light-dark-mode-animating'))
+    assert.ok(!seen.has('light-dark-mode-vt'))
+    assert.ok(s.classes.has('dark-theme'))
+  })
+  it('transition=view opts back into the root View Transition', () => {
+    const { s, seen } = toggled({ transition: 'view' })
+    assert.equal(s.ctx.LightDarkMode.transition(), 'view')
+    assert.deepEqual(s.transitions, ['view'])
+    assert.ok(seen.has('light-dark-mode-vt'))
+    assert.ok(s.classes.has('dark-theme'))
+  })
+  it('transition=none switches instantly', () => {
+    const { s, seen } = toggled({ transition: 'none' })
+    assert.deepEqual(s.transitions, [])
+    assert.ok(!seen.has('light-dark-mode-animating') && !seen.has('light-dark-mode-vt'))
+    assert.ok(s.classes.has('dark-theme'))
+  })
+  it('ignores an unknown transition value', () => {
+    const { s } = toggled({ transition: 'spin' })
+    assert.equal(s.ctx.LightDarkMode.transition(), 'css')
+  })
+})
 
 describe('head hook', () => {
   it('follows the system when nothing is stored', () => {

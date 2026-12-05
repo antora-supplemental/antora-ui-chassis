@@ -1,5 +1,10 @@
 = Changelog
 
+== 0.1.4 - 2026-12-05
+
+* **Fix: the navbar toggle looked dead for a moment after a click.** The switch ran inside a root View Transition. While one runs, the browser hit-tests the whole document against the transition overlay, so the toggle lost its `:hover` styling, further clicks were swallowed, and (on slower pages) `:hover` stayed gone until the pointer moved. The default switch animation is now the CSS cross-fade (`html.light-dark-mode-animating`), which keeps the page interactive.
+* New `transition` option (`css` default, `view`, `none`), exposed as `data-light-dark-mode-transition` on the runtime script and `LightDarkMode.transition()`. `transition: view` keeps the View Transition behavior of 0.1.3 and earlier.
+
 == 0.1.3 - 2026-10-26
 
 * Requires color-scheme 0.5.3 (was 0.4.0; uses the `color-scheme-tokens@0.5` contract). No API change: `ColorSchemes.offSlot()`, `preview()`, `sync()`, `set()` and `ColorScheme.setScheme()` are unchanged. Since color-scheme 0.5.0 only a `none` scheme pins light/dark (off-slot); slot schemes fill the current mode's slot and keep automation on, so the navbar `aria-pressed="mixed"` state and the footer note appear only for `none` schemes.

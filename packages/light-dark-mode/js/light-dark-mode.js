@@ -15,6 +15,15 @@
  * (style them with html.dark-theme); an empty one gets the built-in sun/moon.
  * aria-label/title/aria-pressed always track the scheme.
  *
+ * Switch animation (data-light-dark-mode-transition on this script, the transition option):
+ *   css   (default) colors cross-fade with CSS transitions while html.light-dark-mode-animating
+ *         is set (about 300ms). The page stays interactive: hover, focus and clicks on the
+ *         toggle keep working during the switch.
+ *   view  root View Transition (html.light-dark-mode-vt). Smoother on big pages, but the browser
+ *         freezes hit-testing for the whole document while it runs, so the toggle drops :hover and
+ *         swallows clicks until it ends. Opt in only when that trade-off is acceptable.
+ *   none  switch instantly.
+ *
  * Hooks on <html>: .dark-theme, [data-theme=light|dark], [data-light-dark-mode].
  * When UiBus is present it also publishes UiBus.state 'light-dark-mode.mode'
  * and 'light-dark-mode.dark'.
@@ -34,6 +43,9 @@
   var ANIM_MS = 300
   var html = document.documentElement
   var script = document.currentScript
+  var TRANSITIONS = ['css', 'view', 'none']
+  var transitionAttr = script && script.getAttribute ? script.getAttribute('data-light-dark-mode-transition') : null
+  var TRANSITION = TRANSITIONS.indexOf(transitionAttr) >= 0 ? transitionAttr : 'css'
   var followMeta = document.querySelector('meta[name="light-dark-mode-follow-system"]')
   var followSystem = !(followMeta && followMeta.content === 'off')
   var systemMq = window.matchMedia('(prefers-color-scheme: dark)')
@@ -76,8 +88,8 @@
   function isDark () { return html.classList.contains('dark-theme') }
 
   function paint (update, animate) {
-    if (!animate || reducedMq.matches) return update()
-    if (typeof document.startViewTransition === 'function') {
+    if (!animate || reducedMq.matches || TRANSITION === 'none') return update()
+    if (TRANSITION === 'view' && typeof document.startViewTransition === 'function') {
       html.classList.add(VT)
       var t = document.startViewTransition(update)
       var done = function () { html.classList.remove(VT) }
@@ -179,6 +191,8 @@
     subscribe: subscribe,
     /** false while an off-slot color scheme has switched light/dark automation off */
     isAuto: function () { return !pinned() },
+    /** 'css' (default), 'view' or 'none': how a light/dark switch animates */
+    transition: function () { return TRANSITION },
     resume: function () { if (window.ColorScheme && window.ColorScheme.setScheme) window.ColorScheme.setScheme('auto'); else if (window.ColorSchemes) window.ColorSchemes.set('auto'); apply(true) }
   }
 
