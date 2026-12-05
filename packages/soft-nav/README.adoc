@@ -18,6 +18,7 @@ Chassis UI component: same-origin soft navigation for Antora hubs.
 * `SoftNav.on('before'|'loaded'|'failed', handler)` — returns unsubscribe
 * `SoftNav.registerRegion({ id, extract(doc), apply(fresh, ctx) })`
 * `SoftNav.navigate(url)`
+* `SoftNav.needsShellReload(doc)`: true when swapping regions would leave a broken or wrong shell. That includes crossing into or out of a `status-404` page (including a 404 sidebar filled in afterward), leaving an empty sidebar for a page that has nav links, and switching component or version on a hub that is not a multi-root forest. `navigate()` then hard-loads that page instead of swapping regions.
 * `SoftNav.transition` — `'crossfade'` (default) or `'none'`
 
 DOM events: `soft-nav:before`, `soft-nav:loaded`, `soft-nav:failed`.
