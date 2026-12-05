@@ -17,7 +17,6 @@
  *   SoftNav.registerRegion({ id, extract(doc), apply(fresh, ctx) })
  *   SoftNav.navigate(url)
  *   SoftNav.needsShellReload(doc)
- *   SoftNav.needsShellReload(doc)
  *   SoftNav.transition = 'none' | 'crossfade'  (default: none — DeepWiki-like)
  *   SoftNav.replaceNav = false | true          (default: false — patch currents)
  *   SoftNav.crossComponentForest = true | false | 'auto'  (default: 'auto')
