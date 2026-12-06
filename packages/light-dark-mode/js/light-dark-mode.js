@@ -29,8 +29,11 @@
  * and 'light-dark-mode.dark'.
  *
  * Following the system (default): an explicit light/dark choice expires when
- * the OS preference changes after it was made. With follow_system off the
- * default is light and the OS preference is never read.
+ * the OS preference changes after it was made, while the page is visible.
+ * A change while the page is hidden, or around pagehide (back-forward cache),
+ * is ignored so the saved choice is not cleared. The system theme is applied
+ * again without animation when the page is shown, becomes visible, or is focused.
+ * With follow_system off the default is light and the OS preference is never read.
  */
 (function () {
   if (window.LightDarkMode) return
@@ -88,12 +91,17 @@
   function isDark () { return html.classList.contains('dark-theme') }
 
   function paint (update, animate) {
-    if (!animate || reducedMq.matches || TRANSITION === 'none') return update()
+    // A hidden document rejects startViewTransition (InvalidStateError:
+    // "Transition was aborted because of invalid state. Document hidden").
+    // Apply the scheme immediately instead of animating.
+    if (!animate || reducedMq.matches || TRANSITION === 'none' || document.visibilityState !== 'visible') return update()
     if (TRANSITION === 'view' && typeof document.startViewTransition === 'function') {
       html.classList.add(VT)
       var t = document.startViewTransition(update)
       var done = function () { html.classList.remove(VT) }
-      if (t && t.finished && t.finished.finally) t.finished.finally(done)
+      // ready and finished reject independently when the document hides mid-transition.
+      if (t && t.ready && t.ready.catch) t.ready.catch(function () {})
+      if (t && t.finished && t.finished.finally) t.finished.finally(done).catch(function () {})
       else { clearTimeout(timer); timer = setTimeout(done, ANIM_MS) }
       return
     }
@@ -149,12 +157,12 @@
 
   function toggle () { set(isDark() ? 'light' : 'dark') }
 
-  function expireOverride () {
+  function expireOverride (opts) {
     if (!followSystem || mode() === 'system') return false
     var snap = read(SNAPSHOT_KEY)
     if (!snap) { write(SNAPSHOT_KEY, systemLabel()); return false }
     if (snap === systemLabel()) return false
-    set('system')
+    set('system', opts)
     return true
   }
 
@@ -164,8 +172,30 @@
     return function () { listeners = listeners.filter(function (l) { return l !== fn }) }
   }
 
+  var pendingSystemRaf = 0
+  var pageHiddenForNav = false
+  function syncSystemTheme (animate) {
+    // Re-sync passes animate:false so a restored page does not run a transition.
+    var opts = animate ? undefined : { animate: false }
+    if (!expireOverride(opts) && mode() === 'system') apply(animate)
+  }
   function onSystemChange () {
-    if (!expireOverride() && mode() === 'system') apply(true)
+    // Blink can drop an emulated prefers-color-scheme while a page enters the
+    // back-forward cache and fire a change just before or after pagehide.
+    // Handling that event would expire a saved override. Ignore it while hidden
+    // or after pagehide, and defer a visible change to the next frame so
+    // pagehide can cancel a spurious event that fires a few milliseconds early.
+    if (pageHiddenForNav || document.visibilityState === 'hidden') return
+    if (typeof requestAnimationFrame === 'function') {
+      if (pendingSystemRaf) cancelAnimationFrame(pendingSystemRaf)
+      pendingSystemRaf = requestAnimationFrame(function () {
+        pendingSystemRaf = 0
+        if (pageHiddenForNav || document.visibilityState === 'hidden') return
+        syncSystemTheme(true)
+      })
+      return
+    }
+    syncSystemTheme(true)
   }
 
   expireOverride()
@@ -176,10 +206,21 @@
   if (followSystem) {
     if (systemMq.addEventListener) systemMq.addEventListener('change', onSystemChange)
     else systemMq.addListener(onSystemChange)
-    document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible') expireOverride()
+    window.addEventListener('pagehide', function () {
+      pageHiddenForNav = true
+      if (pendingSystemRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(pendingSystemRaf)
+        pendingSystemRaf = 0
+      }
     })
-    window.addEventListener('focus', expireOverride)
+    window.addEventListener('pageshow', function () {
+      pageHiddenForNav = false
+      syncSystemTheme(false)
+    })
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') syncSystemTheme(false)
+    })
+    window.addEventListener('focus', function () { syncSystemTheme(false) })
   }
 
   window.LightDarkMode = {

@@ -70,7 +70,7 @@ Highest wins: *your site's supplemental UI*, then *the theme or layout*, then *t
 * `html[data-color-scheme-mode]`: stored choice, `system`, `light` or `dark`.
 * `html[data-dm-navbar]`: from `<meta name="dm-navbar">`.
 * Saved choice: `localStorage` `antora-theme-mode` with `antora-theme-system-snapshot` (the keys `antora-dark-mode` 1.x used; the legacy `antora-theme` key is migrated).
-* Switch transition classes: `light-dark-mode-animating` (default, CSS color cross-fade) or `light-dark-mode-vt` (`transition: view`). Both are skipped under reduced motion.
+* Switch transition classes: `light-dark-mode-animating` (default, CSS color cross-fade) or `light-dark-mode-vt` (`transition: view`). Both are skipped under reduced motion and while the document is hidden.
 
 == Switch animation
 
@@ -83,6 +83,8 @@ The `transition` option (script attribute `data-light-dark-mode-transition`) pic
 | `view` | Root View Transition (`document.startViewTransition`). Smoother on very large pages, but the browser freezes hit-testing for the whole document while it runs: the toggle loses `:hover`, clicks during the switch are swallowed, and some browsers do not restore `:hover` until the pointer moves. Opt in only when that is acceptable.
 | `none` | Switch instantly.
 |===
+
+A hidden document applies the scheme immediately. `transition: view` does not call `startViewTransition` while the document is hidden, and a transition that the browser rejects (the document was hidden) is ignored. A saved Light or Dark choice is not cleared by a `prefers-color-scheme` change that fires while the page is hidden or around `pagehide`. The system theme is read again, without animation, when the page is shown, becomes visible, or is focused. A real operating-system theme change while the page is visible still expires that choice.
 
 [source,yaml]
 ----

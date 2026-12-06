@@ -85,7 +85,7 @@ describe('CSS', () => {
   })
 })
 
-function sandbox ({ store = {}, systemDark = false, follow = true, button = null, transition = null, withViewTransition = false } = {}) {
+function sandbox ({ store = {}, systemDark = false, follow = true, button = null, transition = null, withViewTransition = false, rejectTransition = false, raf = false } = {}) {
   const classes = new Set()
   const attrs = {}
   const html = {
@@ -100,10 +100,17 @@ function sandbox ({ store = {}, systemDark = false, follow = true, button = null
   }
   const mqs = []
   const mq = (q) => {
-    const m = { matches: q.includes('dark') ? systemDark : false, listeners: [], addEventListener: (_e, fn) => m.listeners.push(fn) }
+    const m = {
+      query: q,
+      matches: q.includes('prefers-color-scheme') ? systemDark : false,
+      listeners: [],
+      addEventListener: (_e, fn) => m.listeners.push(fn),
+    }
     mqs.push(m)
     return m
   }
+  const windowListeners = []
+  const documentListeners = []
   const ctx = {
     localStorage: {
       getItem: (k) => (k in store ? store[k] : null),
@@ -111,28 +118,63 @@ function sandbox ({ store = {}, systemDark = false, follow = true, button = null
       removeItem: (k) => { delete store[k] },
     },
     document: {
-      documentElement: html, readyState: 'complete',
+      documentElement: html, readyState: 'complete', visibilityState: 'visible',
       currentScript: transition === null ? null : { getAttribute: (k) => (k === 'data-light-dark-mode-transition' ? transition : null) },
       querySelector: (q) => (q.includes('follow-system') && !follow ? { content: 'off' } : null),
-      getElementById: (id) => (id === 'theme-toggle' ? button : null), addEventListener: () => {},
+      getElementById: (id) => (id === 'theme-toggle' ? button : null),
+      addEventListener: (type, fn) => documentListeners.push([type, fn]),
       querySelectorAll: () => [],
     },
     setTimeout: () => 0, clearTimeout: () => {},
   }
   ctx.window = ctx
   ctx.window.matchMedia = mq
-  ctx.window.addEventListener = () => {}
+  ctx.window.addEventListener = (type, fn) => windowListeners.push([type, fn])
+  const rafQueue = []
+  if (raf) {
+    let nextId = 0
+    ctx.requestAnimationFrame = (fn) => {
+      nextId += 1
+      rafQueue.push([nextId, fn])
+      return nextId
+    }
+    ctx.cancelAnimationFrame = (id) => {
+      const i = rafQueue.findIndex(([n]) => n === id)
+      if (i >= 0) rafQueue.splice(i, 1)
+    }
+  }
   const transitions = []
   if (withViewTransition) {
     ctx.document.startViewTransition = (update) => {
       transitions.push('view')
       update()
-      return { finished: { finally: () => {} } }
+      if (rejectTransition) {
+        const reason = new Error('Transition was aborted because of invalid state. Document hidden')
+        reason.name = 'InvalidStateError'
+        return { ready: Promise.reject(reason), finished: Promise.reject(reason) }
+      }
+      return {
+        ready: { catch () {} },
+        finished: { finally (fn) { if (fn) fn(); return { catch () {} } } },
+      }
     }
   }
   vm.createContext(ctx)
   const run = (file) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', file), 'utf8'), ctx)
-  return { ctx, classes, attrs, store, run, mqs, transitions, setSystem: (d) => { mqs.forEach((m) => { if (m.listeners) m.matches = d }); mqs.forEach((m) => m.listeners.forEach((fn) => fn())) } }
+  const emit = (list, type) => { for (const [t, fn] of list) if (t === type) fn({ type }) }
+  return {
+    ctx, classes, attrs, store, run, mqs, transitions,
+    fireWindow: (type) => emit(windowListeners, type),
+    fireDocument: (type) => emit(documentListeners, type),
+    flushRaf: () => { const batch = rafQueue.splice(0); for (const [, fn] of batch) fn() },
+    setSystem: (dark) => {
+      mqs.forEach((m) => {
+        if (!String(m.query).includes('prefers-color-scheme')) return
+        m.matches = dark
+        m.listeners.forEach((fn) => fn())
+      })
+    },
+  }
 }
 
 describe('switch animation', () => {
@@ -232,6 +274,86 @@ describe('runtime', () => {
     s.run('light-dark-mode.js')
     s.ctx.LightDarkMode.set('dark')
     assert.deepEqual(state, { 'light-dark-mode.mode': 'dark', 'light-dark-mode.dark': true, 'light-dark-mode.auto': true })
+  })
+})
+
+describe('hidden document and back-forward cache', () => {
+  const savedDark = { 'antora-theme-mode': 'dark', 'antora-theme-system-snapshot': 'light' }
+
+  it('does not call startViewTransition when the document is hidden', () => {
+    const s = sandbox({ withViewTransition: true, transition: 'view' })
+    s.run('light-dark-mode-head.js')
+    s.run('light-dark-mode.js')
+    s.ctx.document.visibilityState = 'hidden'
+    s.ctx.LightDarkMode.toggle()
+    assert.deepEqual(s.transitions, [])
+    assert.ok(s.classes.has('dark-theme'))
+    assert.ok(!s.classes.has('light-dark-mode-vt'))
+    assert.ok(!s.classes.has('light-dark-mode-animating'))
+  })
+
+  it('a rejected view transition does not leak an unhandled rejection', async () => {
+    const leaks = []
+    const onLeak = (reason) => leaks.push(reason)
+    process.on('unhandledRejection', onLeak)
+    try {
+      const s = sandbox({ withViewTransition: true, transition: 'view', rejectTransition: true })
+      s.run('light-dark-mode-head.js')
+      s.run('light-dark-mode.js')
+      s.ctx.LightDarkMode.toggle()
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.deepEqual(leaks, [])
+      assert.deepEqual(s.transitions, ['view'])
+      assert.ok(s.classes.has('dark-theme'))
+      assert.ok(!s.classes.has('light-dark-mode-vt'))
+    } finally {
+      process.off('unhandledRejection', onLeak)
+    }
+  })
+
+  it('a spurious change after pagehide does not reset the override', () => {
+    const s = sandbox({ raf: true, store: { ...savedDark } })
+    s.run('light-dark-mode.js')
+    assert.equal(s.ctx.LightDarkMode.mode(), 'dark')
+    // Chrome can fire the change a few milliseconds before pagehide, while the
+    // document is still visible. The handler defers to a frame that pagehide cancels.
+    s.setSystem(true)
+    s.fireWindow('pagehide')
+    s.flushRaf()
+    assert.equal(s.store['antora-theme-mode'], 'dark')
+    // A change that arrives after pagehide is ignored outright.
+    s.setSystem(true)
+    s.flushRaf()
+    assert.equal(s.ctx.LightDarkMode.mode(), 'dark')
+    assert.equal(s.store['antora-theme-mode'], 'dark')
+    // pageshow clears the flag and re-syncs against the restored scheme.
+    s.mqs.forEach((m) => { if (String(m.query).includes('prefers-color-scheme')) m.matches = false })
+    s.fireWindow('pageshow')
+    s.flushRaf()
+    assert.equal(s.ctx.LightDarkMode.mode(), 'dark')
+    assert.equal(s.store['antora-theme-system-snapshot'], 'light')
+  })
+
+  it('a genuine change while the page is visible still expires the override', () => {
+    const s = sandbox({ raf: true, store: { ...savedDark } })
+    s.run('light-dark-mode.js')
+    assert.equal(s.ctx.document.visibilityState, 'visible')
+    s.setSystem(true)
+    assert.equal(s.ctx.LightDarkMode.mode(), 'dark')
+    s.flushRaf()
+    assert.equal(s.ctx.LightDarkMode.mode(), 'system')
+    assert.ok(s.classes.has('dark-theme'))
+    assert.equal(s.store['antora-theme-mode'], 'system')
+  })
+
+  it('ignores a prefers-color-scheme change while the document is hidden', () => {
+    const s = sandbox({ raf: true, store: { ...savedDark } })
+    s.run('light-dark-mode.js')
+    s.ctx.document.visibilityState = 'hidden'
+    s.setSystem(true)
+    s.flushRaf()
+    assert.equal(s.ctx.LightDarkMode.mode(), 'dark')
+    assert.equal(s.store['antora-theme-mode'], 'dark')
   })
 })
 

@@ -4,6 +4,8 @@
 
 * **Fix: the navbar toggle looked dead for a moment after a click.** The switch ran inside a root View Transition. While one runs, the browser hit-tests the whole document against the transition overlay, so the toggle lost its `:hover` styling, further clicks were swallowed, and (on slower pages) `:hover` stayed gone until the pointer moved. The default switch animation is now the CSS cross-fade (`html.light-dark-mode-animating`), which keeps the page interactive.
 * New `transition` option (`css` default, `view`, `none`), exposed as `data-light-dark-mode-transition` on the runtime script and `LightDarkMode.transition()`. `transition: view` keeps the View Transition behavior of 0.1.3 and earlier.
+* **Fix: a hidden document no longer reports an unhandled View Transition error.** `paint()` does not call `document.startViewTransition` unless the page is visible (it applies the scheme immediately). On the `view` path, a rejected `ready` or `finished` promise is handled, so Chromium's "Document hidden" abort is not an unhandled rejection.
+* **Fix: a saved light or dark choice survives the back-forward cache.** A `prefers-color-scheme` change while the page is hidden, or in the moment around `pagehide`, no longer clears the override. The system theme is read again without animation when the page is shown, becomes visible, or is focused. A real operating-system theme change while the page is visible still expires the override.
 
 == 0.1.3 - 2026-10-26
 
