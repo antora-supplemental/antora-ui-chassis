@@ -1,5 +1,11 @@
 = Changelog
 
+== 2026-12-05
+
+=== Release workflow packs older tags
+
+* The release workflow can test tags whose `package.json` uses pnpm `github:...&path:` specs. Those specs are removed for `npm install` and `package.json` is restored before the tarball is built. `stage-package.mjs` is taken from the default branch, so a tag that predates that script can be re-released without moving the tag.
+
 == 2026-11-07
 
 === Compact exemption summaries

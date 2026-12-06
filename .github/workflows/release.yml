@@ -6,6 +6,17 @@ name: Release
 # so every tag gets a GitHub release with the package tarball attached.
 # Packages listed in NPM_PACKAGES are also published to npm with trusted
 # publishing (OIDC, no NPM_TOKEN).
+#
+# Re-release an existing tag with workflow_dispatch. Do not move the tag.
+# This workflow file is the one on the ref you dispatch (usually the default
+# branch). The first checkout is the tag, and that tree is what gets packed.
+# - npm cannot install a pnpm git-path spec. It ignores `&path:` and fails
+#   with ENOENT. Those specs are removed for the test install only, then
+#   package.json is restored so the tarball still carries them. Unit tests
+#   do not need the sibling packages. `--no-package-lock` keeps the test
+#   install from dropping a lockfile into the packed tree.
+# - stage-package.mjs is run from a second checkout of the default branch
+#   (.release-tools). Tags cut before that script existed can still be packed.
 
 on:
   push:
@@ -69,7 +80,27 @@ jobs:
       - name: Install tested package dependencies
         if: steps.pkg.outputs.skip == 'false'
         working-directory: packages/${{ steps.pkg.outputs.dir }}
-        run: npm install --no-audit --no-fund --ignore-scripts
+        run: |
+          tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+          bak="$tmp/package.json.release-bak"
+          stripper="$tmp/strip-git-path-deps.cjs"
+          cp package.json "$bak"
+          trap 'cp "$bak" package.json; rm -f "$bak" "$stripper"' EXIT
+          cat > "$stripper" << 'EOF'
+          const fs = require('fs')
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
+          for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+            const block = pkg[field]
+            if (!block || typeof block !== 'object') continue
+            for (const [name, spec] of Object.entries(block)) {
+              if (String(spec).includes('&path:')) delete block[name]
+            }
+            if (Object.keys(block).length === 0) delete pkg[field]
+          }
+          fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n')
+          EOF
+          node "$stripper"
+          npm install --no-audit --no-fund --ignore-scripts --no-package-lock
 
       - name: Test
         if: steps.pkg.outputs.skip == 'false'
@@ -82,11 +113,20 @@ jobs:
             node --test packages/color-scheme/test/*.test.js packages/light-dark-mode/test/*.test.js packages/default-paint/test/*.test.js
           fi
 
+      - name: Checkout release tools
+        if: steps.pkg.outputs.skip == 'false'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.event.repository.default_branch }}
+          path: .release-tools
+          fetch-depth: 1
+
       - name: Pack
         if: steps.pkg.outputs.skip == 'false'
         id: pack
         run: |
-          node .github/scripts/stage-package.mjs "packages/${{ steps.pkg.outputs.dir }}" build/stage
+          node .release-tools/.github/scripts/stage-package.mjs "packages/${{ steps.pkg.outputs.dir }}" build/stage
           cd build/stage
           FILE=$(npm pack --silent | tail -1)
           mv "$FILE" "$GITHUB_WORKSPACE/"
