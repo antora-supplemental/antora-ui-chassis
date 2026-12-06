@@ -11,8 +11,10 @@
  *
  * On each successful load the content column scrolls to the URL fragment when
  * that id is in the new document (below the sticky header); otherwise it
- * scrolls to the top. The nav scrollport is left alone. A hash-only history
- * change (same pathname and search) is not a navigation.
+ * scrolls to the top. For a short window after a fragment scroll, the target
+ * is re-aligned if images or themed-svg change the article height. A user
+ * scroll cancels that adjustment. The nav scrollport is left alone. A
+ * hash-only history change (same pathname and search) is not a navigation.
  *
  * Public API:
  *   SoftNav.on('before'|'loaded'|'failed', handler) -> unsubscribe
@@ -129,24 +131,153 @@
     return id
   }
 
-  function scrollFragmentIntoView (el) {
-    var y = 0
+  // How long to follow a fragment while images and themed-svg finish loading.
+  var FRAGMENT_REANCHOR_MS = 2000
+  var fragmentWatch = null
+
+  function currentScrollY () {
     if (document.scrollingElement && typeof document.scrollingElement.scrollTop === 'number') {
-      y = document.scrollingElement.scrollTop
-    } else if (typeof window.pageYOffset === 'number') {
-      y = window.pageYOffset
+      return document.scrollingElement.scrollTop
     }
-    var top = 0
-    if (el && typeof el.getBoundingClientRect === 'function') {
-      top = el.getBoundingClientRect().top + y - stickyHeaderClearance()
-    } else if (el && typeof el.offsetTop === 'number') {
-      top = el.offsetTop - stickyHeaderClearance()
+    if (typeof window.pageYOffset === 'number') return window.pageYOffset
+    return 0
+  }
+
+  function fragmentTargetTop (el) {
+    if (!el) return null
+    try {
+      var y = currentScrollY()
+      var top = 0
+      if (typeof el.getBoundingClientRect === 'function') {
+        top = el.getBoundingClientRect().top + y - stickyHeaderClearance()
+      } else if (typeof el.offsetTop === 'number') {
+        top = el.offsetTop - stickyHeaderClearance()
+      } else {
+        return null
+      }
+      if (top < 0) top = 0
+      return top
+    } catch (e) {
+      return null
     }
-    if (top < 0) top = 0
-    window.scrollTo(0, top)
+  }
+
+  function writeWindowScroll (top) {
     if (document.scrollingElement) document.scrollingElement.scrollTop = top
     if (document.documentElement) document.documentElement.scrollTop = top
     if (document.body) document.body.scrollTop = top
+    window.scrollTo(0, top)
+  }
+
+  function stopFragmentWatch () {
+    if (!fragmentWatch) return
+    var watch = fragmentWatch
+    fragmentWatch = null
+    watch.stop()
+  }
+
+  function isUserScrollKey (ev) {
+    if (!ev) return false
+    var k = ev.key
+    if (k !== ' ' && k !== 'Spacebar' && k !== 'PageUp' && k !== 'PageDown' &&
+        k !== 'ArrowUp' && k !== 'ArrowDown' && k !== 'ArrowLeft' && k !== 'ArrowRight') return false
+    var t = ev.target
+    var tag = t && t.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return false
+    return true
+  }
+
+  function armFragmentReanchor (el, alignedTo) {
+    stopFragmentWatch()
+    if (!el || alignedTo == null) return
+    var cancelled = false
+    var cleaners = []
+    var observer = null
+    var timer = null
+    var deadline = Date.now() + FRAGMENT_REANCHOR_MS
+
+    function listen (target, type, fn) {
+      if (!target || typeof target.addEventListener !== 'function') return
+      target.addEventListener(type, fn)
+      cleaners.push(function () {
+        if (typeof target.removeEventListener === 'function') target.removeEventListener(type, fn)
+      })
+    }
+
+    function stop () {
+      if (cancelled) return
+      cancelled = true
+      if (observer && typeof observer.disconnect === 'function') observer.disconnect()
+      observer = null
+      if (timer != null && typeof window.clearTimeout === 'function') window.clearTimeout(timer)
+      timer = null
+      var i
+      for (i = 0; i < cleaners.length; i++) cleaners[i]()
+      cleaners = []
+      if (fragmentWatch && fragmentWatch.stop === stop) fragmentWatch = null
+    }
+
+    function realign () {
+      if (cancelled) return
+      if (Date.now() > deadline) { stop(); return }
+      var top = fragmentTargetTop(el)
+      if (top == null || top === alignedTo) return
+      alignedTo = top
+      writeWindowScroll(top)
+    }
+
+    function onScroll () {
+      if (cancelled) return
+      if (Math.abs(currentScrollY() - alignedTo) <= 1) return
+      stop()
+    }
+
+    function onKey (ev) {
+      if (isUserScrollKey(ev)) stop()
+    }
+
+    listen(window, 'wheel', stop)
+    listen(document, 'wheel', stop)
+    listen(window, 'touchmove', stop)
+    listen(document, 'touchmove', stop)
+    listen(window, 'keydown', onKey)
+    listen(document, 'keydown', onKey)
+    listen(window, 'scroll', onScroll)
+
+    var root = document.querySelector && (
+      document.querySelector('article.doc') ||
+      document.querySelector('main.article .content') ||
+      document.querySelector('main.article') ||
+      document.querySelector('article')
+    )
+    if (root && typeof window.ResizeObserver === 'function') {
+      try {
+        observer = new window.ResizeObserver(function () { realign() })
+        observer.observe(root)
+      } catch (e) {
+        observer = null
+      }
+    }
+    if (root && typeof root.querySelectorAll === 'function') {
+      var nodes = root.querySelectorAll('img, themed-svg')
+      var n
+      for (n = 0; nodes && n < nodes.length; n++) {
+        listen(nodes[n], 'load', realign)
+        listen(nodes[n], 'error', realign)
+      }
+    }
+    if (typeof window.setTimeout === 'function') {
+      timer = window.setTimeout(stop, FRAGMENT_REANCHOR_MS)
+      if (timer && typeof timer.unref === 'function') timer.unref()
+    }
+    fragmentWatch = { stop: stop }
+  }
+
+  function scrollFragmentIntoView (el) {
+    var top = fragmentTargetTop(el)
+    if (top == null) top = 0
+    writeWindowScroll(top)
+    armFragmentReanchor(el, top)
   }
 
   function scrollToUrlFragment (url) {
@@ -418,6 +549,7 @@
   }
 
   function scrollContentToTop () {
+    stopFragmentWatch()
     var articleHost =
       document.querySelector('main.article .content') ||
       document.querySelector('main.article') ||

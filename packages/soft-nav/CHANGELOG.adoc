@@ -1,5 +1,9 @@
 = Changelog
 
+== 0.1.8 — 2026-12-06
+
+* **Fix: fragment targets drifted after images and themed SVGs loaded.** After the initial scroll to a URL fragment, SoftNav keeps that element aligned for two seconds while the article, its images, or `themed-svg` change size. Wheel, touch, and page, arrow, or space keys cancel the adjustment. SoftNav's own `scrollTo` does not, and a later load does not jump the page back once the reader has scrolled.
+
 == 0.1.7 — 2026-12-06
 
 * **Fix: same-page heading and TOC links reloaded the page and jumped to the top.** A `popstate` whose pathname and search are unchanged is not a navigation, so the browser and the theme keep the fragment. After a soft navigation, `commit()` scrolls to the fragment id when that element is in the new document, with clearance for the sticky header, and still scrolls to the top when the URL has no fragment.
