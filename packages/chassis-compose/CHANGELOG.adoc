@@ -1,5 +1,9 @@
 = Changelog
 
+== 0.1.10 — 2026-12-06
+
+* **Dependency pin:** `@antora-supplemental/soft-nav` resolves to git tag `soft-nav-v0.1.9`. A soft navigation to a deep heading keeps the re-anchor watch armed when the page uses smooth scrolling, so late image layout still lines the heading up under the sticky header.
+
 == 0.1.9 — 2026-12-06
 
 * **Dependency pin:** `@antora-supplemental/soft-nav` resolves to git tag `soft-nav-v0.1.8`. A soft navigation to a deep heading on a page with late-loading diagrams stays on that heading after the images finish expanding.
