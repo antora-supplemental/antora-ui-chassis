@@ -1,5 +1,9 @@
 = Changelog
 
+== 0.1.9 — 2026-12-06
+
+* **Fix: a smooth page scroll canceled fragment re-alignment.** `html { scroll-behavior: smooth }` animated SoftNav's `scrollTo`, and those scroll events looked like the reader had moved, so the two-second watch stopped. Fragment scrolls are instant, and scroll events from that write are ignored. Wheel, touch, and page, arrow, or space keys still cancel it. A layout change inside the window still pulls the heading back under the header.
+
 == 0.1.8 — 2026-12-06
 
 * **Fix: fragment targets drifted after images and themed SVGs loaded.** After the initial scroll to a URL fragment, SoftNav keeps that element aligned for two seconds while the article, its images, or `themed-svg` change size. Wheel, touch, and page, arrow, or space keys cancel the adjustment. SoftNav's own `scrollTo` does not, and a later load does not jump the page back once the reader has scrolled.

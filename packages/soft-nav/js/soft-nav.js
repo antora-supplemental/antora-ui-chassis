@@ -12,8 +12,9 @@
  * On each successful load the content column scrolls to the URL fragment when
  * that id is in the new document (below the sticky header); otherwise it
  * scrolls to the top. For a short window after a fragment scroll, the target
- * is re-aligned if images or themed-svg change the article height. A user
- * scroll cancels that adjustment. The nav scrollport is left alone. A
+ * is re-aligned if images or themed-svg change the article height. Fragment
+ * scrolls are instant, so a smooth `scroll-behavior` on `html` does not cancel
+ * the watch. A user scroll does. The nav scrollport is left alone. A
  * hash-only history change (same pathname and search) is not a navigation.
  *
  * Public API:
@@ -134,6 +135,9 @@
   // How long to follow a fragment while images and themed-svg finish loading.
   var FRAGMENT_REANCHOR_MS = 2000
   var fragmentWatch = null
+  // html { scroll-behavior: smooth } makes our scrollTo look like a user scroll.
+  var fragmentScrollDepth = 0
+  var fragmentScrollLeftover = 0
 
   function currentScrollY () {
     if (document.scrollingElement && typeof document.scrollingElement.scrollTop === 'number') {
@@ -163,10 +167,29 @@
   }
 
   function writeWindowScroll (top) {
-    if (document.scrollingElement) document.scrollingElement.scrollTop = top
-    if (document.documentElement) document.documentElement.scrollTop = top
-    if (document.body) document.body.scrollTop = top
-    window.scrollTo(0, top)
+    fragmentScrollDepth++
+    var root = document.documentElement
+    var prevBehavior = ''
+    if (root && root.style) {
+      prevBehavior = root.style.scrollBehavior || ''
+      root.style.scrollBehavior = 'auto'
+    }
+    try {
+      if (document.scrollingElement) document.scrollingElement.scrollTop = top
+      if (root) root.scrollTop = top
+      if (document.body) document.body.scrollTop = top
+      if (typeof window.scrollTo === 'function') {
+        try {
+          window.scrollTo({ left: 0, top: top, behavior: 'instant' })
+        } catch (e) {
+          window.scrollTo(0, top)
+        }
+      }
+    } finally {
+      if (root && root.style) root.style.scrollBehavior = prevBehavior
+      fragmentScrollDepth--
+      fragmentScrollLeftover = 1
+    }
   }
 
   function stopFragmentWatch () {
@@ -228,6 +251,8 @@
 
     function onScroll () {
       if (cancelled) return
+      if (fragmentScrollDepth) return
+      if (fragmentScrollLeftover) { fragmentScrollLeftover = 0; return }
       if (Math.abs(currentScrollY() - alignedTo) <= 1) return
       stop()
     }
