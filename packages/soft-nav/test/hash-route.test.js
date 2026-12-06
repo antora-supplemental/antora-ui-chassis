@@ -9,6 +9,11 @@ const vm = require('node:vm')
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'js', 'soft-nav.js'), 'utf8')
 const FRAGMENT_PAD = Number((SRC.match(/var FRAGMENT_PAD = (\d+)/) || [])[1])
 
+function scrolledTop (args) {
+  if (args && args.length === 1 && args[0] && typeof args[0] === 'object') return args[0].top
+  return args[1]
+}
+
 function classList (initial) {
   const classes = new Set(initial || [])
   return {
@@ -59,7 +64,7 @@ function makeDocument ({ headerHeight = null, fragment = null, media = null } = 
     body: { classList: classList(['article']), scrollTop: 0 },
     title: '',
     scrollingElement: null,
-    documentElement: { scrollTop: 0 },
+    documentElement: { scrollTop: 0, style: { scrollBehavior: 'smooth' } },
     addEventListener () {},
     dispatchEvent () {},
     getElementById: (id) => (fragment && id === fragment.id ? fragment : null),
@@ -94,7 +99,11 @@ function sandbox ({ href, headerHeight = null, fragment = null, fetchImpl = null
       return { ok: true, redirected: false, url, text: async () => '<html></html>' }
     }),
     history: { pushState: (...a) => calls.pushState.push(a), replaceState () {}, state: null },
-    scrollTo (...args) { calls.scroll.push(args) },
+    scrollTo (...args) {
+      calls.scroll.push(args)
+      const style = ctx.document.documentElement && ctx.document.documentElement.style
+      if (style) calls.scrollBehaviorDuring = style.scrollBehavior
+    },
     pageYOffset: 0,
     location: null,
     CustomEvent: class CustomEvent {
@@ -153,8 +162,9 @@ describe('hash-only history and fragment commit', () => {
     await SoftNav.navigate('http://hub.test/docs/home/news/#_latest')
     assert.equal(calls.fetch.length, 1)
     assert.equal(calls.scroll.length, 1)
-    assert.deepEqual(calls.scroll[0], [0, targetTop - headerHeight - FRAGMENT_PAD])
-    assert.notEqual(calls.scroll[0][1], 0)
+    assert.equal(scrolledTop(calls.scroll[0]), targetTop - headerHeight - FRAGMENT_PAD)
+    assert.equal(calls.scroll[0][0].behavior, 'instant')
+    assert.notEqual(scrolledTop(calls.scroll[0]), 0)
   })
 
   it('commit without a fragment still scrolls to the top', async () => {
@@ -227,13 +237,15 @@ describe('fragment reanchor while media loads', () => {
     const w = world()
     await w.SoftNav.navigate('http://hub.test/docs/home/news/#_latest')
     const first = 500 - 113 - FRAGMENT_PAD
-    assert.deepEqual(w.calls.scroll, [[0, first]])
+    assert.equal(w.calls.scroll.length, 1)
+    assert.equal(scrolledTop(w.calls.scroll[0]), first)
+    assert.equal(w.calls.scroll[0][0].behavior, 'instant')
     assert.equal(w.timer.queued[0].ms, REANCHOR_MS)
     w.pos.top = 640
     w.img.listeners.load[0]()
     assert.equal(w.calls.scroll.length, 2)
-    assert.equal(w.calls.scroll[1][1], 640 - 113 - FRAGMENT_PAD)
-    w.ctx.pageYOffset = w.calls.scroll[1][1]
+    assert.equal(scrolledTop(w.calls.scroll[1]), 640 - 113 - FRAGMENT_PAD)
+    w.ctx.pageYOffset = scrolledTop(w.calls.scroll[1])
     w.winListeners.scroll[0]()
     w.pos.top = 700
     w.svg.listeners.error[0]()
@@ -289,5 +301,27 @@ describe('fragment reanchor while media loads', () => {
     boundedLoad()
     boundedResize()
     assert.equal(bounded.calls.scroll.length, 1)
+  })
+
+  it('ignores its own smooth-scroll event and still realigns after a spacer', async () => {
+    const w = world()
+    await w.SoftNav.navigate('http://hub.test/docs/home/news/#_latest')
+    const first = 500 - 113 - FRAGMENT_PAD
+    assert.equal(scrolledTop(w.calls.scroll[0]), first)
+    assert.equal(w.calls.scroll[0][0].behavior, 'instant')
+    assert.equal(w.calls.scrollBehaviorDuring, 'auto')
+    assert.equal(w.ctx.document.documentElement.style.scrollBehavior, 'smooth')
+    w.ctx.pageYOffset = 0
+    w.winListeners.scroll[0]()
+    w.pos.top = 500 + 480
+    w.ro().cb()
+    assert.equal(scrolledTop(w.calls.scroll.at(-1)), 980 - 113 - FRAGMENT_PAD)
+    w.winListeners.scroll[0]()
+    w.ctx.pageYOffset = 0
+    w.winListeners.scroll[0]()
+    const frozen = w.calls.scroll.length
+    w.pos.top = 2000
+    w.ro().cb()
+    assert.equal(w.calls.scroll.length, frozen)
   })
 })
