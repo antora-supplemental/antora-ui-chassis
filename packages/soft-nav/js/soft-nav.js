@@ -9,8 +9,10 @@
  * forest), nav-panel `.nav-link` clicks soft-navigate across components too;
  * other cross-component links still hard-load.
  *
- * On each successful load the *content* column scrolls to top for reading
- * without resetting the independent nav scrollport.
+ * On each successful load the content column scrolls to the URL fragment when
+ * that id is in the new document (below the sticky header); otherwise it
+ * scrolls to the top. The nav scrollport is left alone. A hash-only history
+ * change (same pathname and search) is not a navigation.
  *
  * Public API:
  *   SoftNav.on('before'|'loaded'|'failed', handler) -> unsubscribe
@@ -77,6 +79,83 @@
 
   function pageUrl (url) {
     return new URL(url, window.location.href)
+  }
+
+  /** Pathname + search, no hash. Same-document fragment changes compare equal. */
+  function documentRoute (url) {
+    try {
+      var u = pageUrl(url)
+      return u.pathname + u.search
+    } catch (e) {
+      return ''
+    }
+  }
+
+  // Last document SoftNav committed. Boot value is the loaded location.
+  var currentRoute = documentRoute(window.location.href)
+
+  function rememberRoute (url) {
+    var route = documentRoute(url)
+    if (route) currentRoute = route
+  }
+
+  // A few pixels under the sticky header so a target is not flush with the chrome.
+  var FRAGMENT_PAD = 12
+
+  function stickyHeaderClearance () {
+    var el = null
+    if (document.querySelector) {
+      el =
+        document.querySelector('.header') ||
+        document.querySelector('.valentus-header') ||
+        document.querySelector('.valentus-doc-mast')
+    }
+    var h = el && typeof el.offsetHeight === 'number' && el.offsetHeight > 0 ? el.offsetHeight : 0
+    return h + FRAGMENT_PAD
+  }
+
+  function fragmentId (url) {
+    var hash
+    try {
+      hash = pageUrl(url).hash
+    } catch (e) {
+      return ''
+    }
+    if (!hash || hash.length < 2) return ''
+    var id = hash.slice(1)
+    try {
+      id = decodeURIComponent(id)
+    } catch (e2) { /* keep the raw id */ }
+    return id
+  }
+
+  function scrollFragmentIntoView (el) {
+    var y = 0
+    if (document.scrollingElement && typeof document.scrollingElement.scrollTop === 'number') {
+      y = document.scrollingElement.scrollTop
+    } else if (typeof window.pageYOffset === 'number') {
+      y = window.pageYOffset
+    }
+    var top = 0
+    if (el && typeof el.getBoundingClientRect === 'function') {
+      top = el.getBoundingClientRect().top + y - stickyHeaderClearance()
+    } else if (el && typeof el.offsetTop === 'number') {
+      top = el.offsetTop - stickyHeaderClearance()
+    }
+    if (top < 0) top = 0
+    window.scrollTo(0, top)
+    if (document.scrollingElement) document.scrollingElement.scrollTop = top
+    if (document.documentElement) document.documentElement.scrollTop = top
+    if (document.body) document.body.scrollTop = top
+  }
+
+  function scrollToUrlFragment (url) {
+    var id = fragmentId(url)
+    if (!id || !document.getElementById) return false
+    var el = document.getElementById(id)
+    if (!el) return false
+    scrollFragmentIntoView(el)
+    return true
   }
 
   var initialHref = window.location.href
@@ -474,7 +553,9 @@
             articleHost.style.transition = ''
           }, FADE_MS)
         }
-        scrollContentToTop()
+        articleHost.scrollTop = 0
+        rememberRoute(ctx.url)
+        if (!scrollToUrlFragment(ctx.url)) scrollContentToTop()
         if (typeof ctx.navScrollY === 'number') writeNavScroll(ctx.navScrollY)
         else if (typeof window.siteNavTreeRestoreScroll === 'function') window.siteNavTreeRestoreScroll()
         ctx.articleHost = articleHost
@@ -643,7 +724,10 @@
     navigate(destHref, true)
   }, true)
 
+  currentRoute = documentRoute(window.location.href)
   window.addEventListener('popstate', function () {
+    // Same document, hash only: leave scrolling to the browser and the theme jumper.
+    if (documentRoute(window.location.href) === currentRoute) return
     navigate(window.location.href, false)
   })
 

@@ -1,5 +1,9 @@
 = Changelog
 
+== 0.1.7 — 2026-12-06
+
+* **Fix: same-page heading and TOC links reloaded the page and jumped to the top.** A `popstate` whose pathname and search are unchanged is not a navigation, so the browser and the theme keep the fragment. After a soft navigation, `commit()` scrolls to the fragment id when that element is in the new document, with clearance for the sticky header, and still scrolls to the top when the URL has no fragment.
+
 == 0.1.6 — 2026-12-05
 
 * **Fix: soft navigation to a page that is not in the sidebar left the previous page highlighted.** `markNavCurrentByUrl()` returned before clearing `.is-current-page` and `.is-current-path` when no nav link matched, so a changelog detail, proposal, or keyword page kept the departed page as current. Those classes are cleared when the menu exists and nothing matches. Expansion (`.is-active`) is left as it was. A hash on the same path, and the existing trailing-slash normalisation, still match the same link.

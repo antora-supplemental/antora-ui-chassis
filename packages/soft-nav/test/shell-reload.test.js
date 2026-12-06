@@ -207,14 +207,16 @@ describe('shell reload, 404 boundary, subpath components, and persistent href fr
   })
 
   it('navigate(): failed popstate (push=false) falls back to location.replace, not assign', async () => {
-    const { winListeners, calls } = sandbox(
+    const { winListeners, calls, ctx } = sandbox(
       { links: 18, component: 'home', withShellInit: true },
       { links: 18, component: 'home' },
       {
-        href: 'http://hub.test/docs/home/missing/',
+        href: 'http://hub.test/docs/home/',
         fetchImpl: async () => ({ ok: false, status: 404, text: async () => '' }),
       }
     )
+    // Boot route stays /docs/home/. A different path is a real popstate; a hash-only one is not.
+    ctx.location.href = 'http://hub.test/docs/home/missing/'
     winListeners.popstate[0]()
     await new Promise((r) => setImmediate(r))
     assert.deepEqual(calls.replace, ['http://hub.test/docs/home/missing/'])
