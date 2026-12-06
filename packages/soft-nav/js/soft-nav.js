@@ -374,15 +374,18 @@
         if (li) matches.push(li)
       }
     })
-    if (!matches.length) return
-    matches.sort(function (a, b) {
-      return (parseInt(b.getAttribute('data-depth'), 10) || 0) - (parseInt(a.getAttribute('data-depth'), 10) || 0)
-    })
+    // Drop the previous page's current markers before deciding there is no match.
+    // An unlisted page (changelog detail, proposal, keyword) would otherwise
+    // leave them in place. .is-active stays so an expanded section stays open.
     menu.querySelectorAll('.nav-item.is-current-page').forEach(function (el) {
       el.classList.remove('is-current-page')
     })
     menu.querySelectorAll('.nav-item.is-current-path').forEach(function (el) {
       el.classList.remove('is-current-path')
+    })
+    if (!matches.length) return
+    matches.sort(function (a, b) {
+      return (parseInt(b.getAttribute('data-depth'), 10) || 0) - (parseInt(a.getAttribute('data-depth'), 10) || 0)
     })
     var best = matches[0]
     best.classList.add('is-current-page', 'is-active')
