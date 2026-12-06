@@ -1,5 +1,9 @@
 = Changelog
 
+== 0.1.8 — 2026-12-06
+
+* **Dependency pin:** `@antora-supplemental/soft-nav` resolves to git tag `soft-nav-v0.1.7`. A same-page heading or TOC hash no longer re-fetches the article or scrolls back to the top; a soft navigation to a URL with a fragment scrolls to that heading.
+
 == 0.1.7 — 2026-12-05
 
 * **Dependency pin:** `@antora-supplemental/soft-nav` resolves to git tag `soft-nav-v0.1.6`. A soft navigation to a page that is not listed in the sidebar (a changelog detail, proposal or keyword page) no longer leaves the previous page marked as current.
