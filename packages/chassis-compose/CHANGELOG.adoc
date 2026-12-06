@@ -1,5 +1,9 @@
 = Changelog
 
+== 0.1.9 — 2026-12-06
+
+* **Dependency pin:** `@antora-supplemental/soft-nav` resolves to git tag `soft-nav-v0.1.8`. A soft navigation to a deep heading on a page with late-loading diagrams stays on that heading after the images finish expanding.
+
 == 0.1.8 — 2026-12-06
 
 * **Dependency pin:** `@antora-supplemental/soft-nav` resolves to git tag `soft-nav-v0.1.7`. A same-page heading or TOC hash no longer re-fetches the article or scrolls back to the top; a soft navigation to a URL with a fragment scrolls to that heading.
