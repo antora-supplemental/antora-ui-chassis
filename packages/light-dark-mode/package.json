@@ -1,6 +1,6 @@
 {
   "name": "@antora-supplemental/light-dark-mode",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "antoraRegistry": {
     "title": "Light/Dark Mode",
     "antora": "3",

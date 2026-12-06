@@ -31,8 +31,11 @@
  * Following the system (default): an explicit light/dark choice expires when
  * the OS preference changes after it was made, while the page is visible.
  * A change while the page is hidden, or around pagehide (back-forward cache),
- * is ignored so the saved choice is not cleared. The system theme is applied
- * again without animation when the page is shown, becomes visible, or is focused.
+ * is ignored so the saved choice is not cleared. pageshow (including a
+ * back-forward cache restore), becoming visible, window focus, and a storage
+ * event for antora-theme-mode read the saved override again (expiry included)
+ * and apply it without animation when the painted theme differs. The toggle
+ * label and aria state follow that apply.
  * With follow_system off the default is light and the OS preference is never read.
  */
 (function () {
@@ -198,11 +201,45 @@
     syncSystemTheme(true)
   }
 
+  function appliedThemeMatches () {
+    var m = mode()
+    var dark = resolve(m)
+    if (isDark() !== dark) return false
+    if (html.getAttribute('data-theme') !== (dark ? 'dark' : 'light')) return false
+    if (html.getAttribute('data-light-dark-mode') !== m) return false
+    return true
+  }
+
+  function resyncSavedTheme () {
+    // A hidden document, or one entering the back-forward cache, can report a
+    // spurious prefers-color-scheme. Do not expire the saved override then.
+    // Apply only when the painted theme differs, with no view transition and
+    // no cross-fade. apply() notifies subscribers, which refresh the toggle.
+    var suppressExpiry = pageHiddenForNav || document.visibilityState === 'hidden'
+    if (!suppressExpiry && expireOverride({ animate: false })) return
+    if (!appliedThemeMatches()) apply(false)
+  }
+
   expireOverride()
   apply(false)
   notify({ mode: mode(), dark: resolve(mode()), auto: !pinned() })
   // An off-slot scheme pins light/dark; a slot scheme or 'auto' releases it.
   document.addEventListener('color-scheme:scheme', function () { apply(true) })
+  // Outside followSystem: a saved choice must resync even when the OS preference
+  // is not followed. pagehide stays inside followSystem so a spurious scheme
+  // change around the back-forward cache still cannot clear the override.
+  window.addEventListener('pageshow', function () {
+    pageHiddenForNav = false
+    resyncSavedTheme()
+  })
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') resyncSavedTheme()
+  })
+  window.addEventListener('focus', function () { resyncSavedTheme() })
+  window.addEventListener('storage', function (e) {
+    if (!e || e.key !== MODE_KEY) return
+    resyncSavedTheme()
+  })
   if (followSystem) {
     if (systemMq.addEventListener) systemMq.addEventListener('change', onSystemChange)
     else systemMq.addListener(onSystemChange)
@@ -213,14 +250,6 @@
         pendingSystemRaf = 0
       }
     })
-    window.addEventListener('pageshow', function () {
-      pageHiddenForNav = false
-      syncSystemTheme(false)
-    })
-    document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible') syncSystemTheme(false)
-    })
-    window.addEventListener('focus', function () { syncSystemTheme(false) })
   }
 
   window.LightDarkMode = {

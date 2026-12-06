@@ -161,11 +161,14 @@ function sandbox ({ store = {}, systemDark = false, follow = true, button = null
   }
   vm.createContext(ctx)
   const run = (file) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', file), 'utf8'), ctx)
-  const emit = (list, type) => { for (const [t, fn] of list) if (t === type) fn({ type }) }
+  const emit = (list, type, event) => {
+    const ev = Object.assign({ type }, event || {})
+    for (const [t, fn] of list) if (t === type) fn(ev)
+  }
   return {
     ctx, classes, attrs, store, run, mqs, transitions,
-    fireWindow: (type) => emit(windowListeners, type),
-    fireDocument: (type) => emit(documentListeners, type),
+    fireWindow: (type, event) => emit(windowListeners, type, event),
+    fireDocument: (type, event) => emit(documentListeners, type, event),
     flushRaf: () => { const batch = rafQueue.splice(0); for (const [, fn] of batch) fn() },
     setSystem: (dark) => {
       mqs.forEach((m) => {
@@ -404,5 +407,158 @@ describe('toggle', () => {
     assert.match(b.innerHTML, /theme-icon/)
     b.listeners[0]()
     assert.match(b.innerHTML, /<circle/)
+  })
+})
+
+describe('saved theme resync', () => {
+  const savedDark = { 'antora-theme-mode': 'dark', 'antora-theme-system-snapshot': 'light' }
+
+  function boot (store) {
+    const b = button(0)
+    const s = sandbox({
+      store: { ...store },
+      button: b,
+      withViewTransition: true,
+      transition: 'view',
+    })
+    s.run('light-dark-mode.js')
+    return { s, b }
+  }
+
+  function watchHtml (s) {
+    const ops = []
+    const cl = s.ctx.document.documentElement.classList
+    for (const name of ['add', 'remove', 'toggle']) {
+      const orig = cl[name]
+      cl[name] = (...args) => { ops.push(name); return orig.apply(cl, args) }
+    }
+    const setAttribute = s.ctx.document.documentElement.setAttribute
+    s.ctx.document.documentElement.setAttribute = (k, v) => {
+      ops.push('attr')
+      return setAttribute(k, v)
+    }
+    return ops
+  }
+
+  function assertSilent (s) {
+    assert.deepEqual(s.transitions, [])
+    assert.equal(s.classes.has('light-dark-mode-animating'), false)
+    assert.equal(s.classes.has('light-dark-mode-vt'), false)
+  }
+
+  it('pageshow persisted with a changed stored override applies it silently', () => {
+    const { s, b } = boot(savedDark)
+    assert.equal(b.attrs['aria-label'], 'Switch to light mode')
+    s.store['antora-theme-mode'] = 'light'
+    s.store['antora-theme-system-snapshot'] = 'light'
+    s.fireWindow('pageshow', { persisted: true })
+    assert.equal(s.classes.has('dark-theme'), false)
+    assert.equal(s.attrs['data-theme'], 'light')
+    assert.equal(s.attrs['data-light-dark-mode'], 'light')
+    assert.equal(b.attrs['aria-label'], 'Switch to dark mode')
+    assert.equal(b.attrs['aria-pressed'], 'false')
+    assertSilent(s)
+  })
+
+  it('storage event from another tab applies the saved override silently', () => {
+    const { s, b } = boot(savedDark)
+    s.store['antora-theme-mode'] = 'light'
+    s.store['antora-theme-system-snapshot'] = 'light'
+    s.fireWindow('storage', { key: 'antora-theme', newValue: 'light' })
+    assert.equal(s.classes.has('dark-theme'), true)
+    assert.equal(s.attrs['data-light-dark-mode'], 'dark')
+    s.fireWindow('storage', { key: 'antora-theme-mode', newValue: 'light' })
+    assert.equal(s.classes.has('dark-theme'), false)
+    assert.equal(s.attrs['data-theme'], 'light')
+    assert.equal(s.attrs['data-light-dark-mode'], 'light')
+    assert.equal(b.attrs['aria-label'], 'Switch to dark mode')
+    assert.equal(b.attrs['aria-pressed'], 'false')
+    assertSilent(s)
+  })
+
+  it('focus and visibility re-sync a changed stored override', () => {
+    const visible = boot(savedDark)
+    visible.s.store['antora-theme-mode'] = 'light'
+    visible.s.ctx.document.visibilityState = 'hidden'
+    visible.s.fireDocument('visibilitychange')
+    assert.equal(visible.s.classes.has('dark-theme'), true)
+    visible.s.ctx.document.visibilityState = 'visible'
+    visible.s.fireDocument('visibilitychange')
+    assert.equal(visible.s.classes.has('dark-theme'), false)
+    assert.equal(visible.s.attrs['data-light-dark-mode'], 'light')
+    assert.equal(visible.b.attrs['aria-label'], 'Switch to dark mode')
+    assertSilent(visible.s)
+
+    const focused = boot(savedDark)
+    focused.s.store['antora-theme-mode'] = 'light'
+    focused.s.fireWindow('focus')
+    assert.equal(focused.s.classes.has('dark-theme'), false)
+    assert.equal(focused.s.attrs['data-theme'], 'light')
+    assert.equal(focused.s.attrs['data-light-dark-mode'], 'light')
+    assert.equal(focused.b.attrs['aria-pressed'], 'false')
+    assertSilent(focused.s)
+  })
+
+  it('unchanged state does nothing (no flicker, no class churn)', () => {
+    const { s, b } = boot(savedDark)
+    const ops = watchHtml(s)
+    const btnOps = []
+    const setAttribute = b.setAttribute
+    b.setAttribute = (k, v) => { btnOps.push(k); return setAttribute(k, v) }
+    const icon = b.innerHTML
+    s.fireWindow('pageshow', { persisted: true })
+    s.fireWindow('pageshow', { persisted: false })
+    s.ctx.document.visibilityState = 'visible'
+    s.fireDocument('visibilitychange')
+    s.fireWindow('focus')
+    s.fireWindow('storage', { key: 'antora-theme-mode', newValue: 'dark' })
+    s.fireWindow('storage', { key: 'unrelated', newValue: '1' })
+    assert.deepEqual(ops, [])
+    assert.deepEqual(btnOps, [])
+    assert.equal(b.innerHTML, icon)
+    assert.equal(s.classes.has('dark-theme'), true)
+    assert.equal(s.attrs['data-light-dark-mode'], 'dark')
+    assertSilent(s)
+  })
+
+  it('cleared storage falls back to system', () => {
+    const { s, b } = boot(savedDark)
+    delete s.store['antora-theme-mode']
+    s.fireWindow('storage', { key: 'antora-theme-mode', newValue: null })
+    assert.equal(s.ctx.LightDarkMode.mode(), 'system')
+    assert.equal(s.attrs['data-light-dark-mode'], 'system')
+    assert.equal(s.attrs['data-theme'], 'light')
+    assert.equal(s.classes.has('dark-theme'), false)
+    assert.equal(b.attrs['aria-label'], 'Switch to dark mode')
+    assert.equal(b.attrs['aria-pressed'], 'false')
+    assertSilent(s)
+  })
+
+  it('pageshow still expires a saved override when the visible system theme changed, without animation', () => {
+    const { s } = boot(savedDark)
+    s.mqs.forEach((m) => {
+      if (String(m.query).includes('prefers-color-scheme')) m.matches = true
+    })
+    s.fireWindow('pageshow', { persisted: true })
+    assert.equal(s.ctx.LightDarkMode.mode(), 'system')
+    assert.equal(s.store['antora-theme-mode'], 'system')
+    assert.equal(s.classes.has('dark-theme'), true)
+    assert.equal(s.attrs['data-light-dark-mode'], 'system')
+    assertSilent(s)
+  })
+
+  it('a storage event while hidden does not let a spurious scheme change wipe the override', () => {
+    const { s } = boot(savedDark)
+    s.ctx.document.visibilityState = 'hidden'
+    s.mqs.forEach((m) => {
+      if (String(m.query).includes('prefers-color-scheme')) m.matches = true
+    })
+    s.fireWindow('pagehide')
+    s.fireWindow('storage', { key: 'antora-theme-mode', newValue: 'dark' })
+    assert.equal(s.store['antora-theme-mode'], 'dark')
+    assert.equal(s.ctx.LightDarkMode.mode(), 'dark')
+    assert.equal(s.classes.has('dark-theme'), true)
+    assert.equal(s.attrs['data-light-dark-mode'], 'dark')
+    assertSilent(s)
   })
 })

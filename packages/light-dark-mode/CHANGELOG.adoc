@@ -1,5 +1,9 @@
 = Changelog
 
+== 0.1.5 - 2026-12-05
+
+* **Fix: a restored or refocused page kept the theme it was frozen with.** After another page or tab wrote `antora-theme-mode`, `pageshow` (including the back-forward cache), becoming visible, and window focus reapplied the theme only while the mode was `system`, so a saved light or dark choice stayed on screen. Those events, and a `storage` event for that key, read the saved override again (expiry included) and apply it without a view transition or cross-fade when the painted theme differs. The toggle label and `aria` state follow. A hidden document, or one entering the back-forward cache, still ignores a spurious `prefers-color-scheme` change, so that change cannot clear the saved choice.
+
 == 0.1.4 - 2026-12-05
 
 * **Fix: the navbar toggle looked dead for a moment after a click.** The switch ran inside a root View Transition. While one runs, the browser hit-tests the whole document against the transition overlay, so the toggle lost its `:hover` styling, further clicks were swallowed, and (on slower pages) `:hover` stayed gone until the pointer moved. The default switch animation is now the CSS cross-fade (`html.light-dark-mode-animating`), which keeps the page interactive.
