@@ -35,14 +35,25 @@ function makeMenu () {
   }
 }
 
-function makeDocument ({ headerHeight = null, fragment = null } = {}) {
+function makeDocument ({ headerHeight = null, fragment = null, media = null } = {}) {
   const menu = makeMenu()
   const attrs = new Map([['data-component', 'home'], ['data-version', '']])
   const navContainer = {
     hasAttribute: (k) => attrs.has(k),
     getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
   }
-  const article = { innerHTML: '', style: {}, scrollTop: 0, appendChild () {}, scrollTo () {} }
+  const nodes = media || []
+  const article = {
+    innerHTML: '',
+    style: {},
+    scrollTop: 0,
+    appendChild () {},
+    scrollTo () {},
+    querySelectorAll (sel) {
+      if (sel === 'img, themed-svg') return nodes
+      return []
+    },
+  }
   const header = headerHeight == null ? null : { offsetHeight: headerHeight }
   return {
     body: { classList: classList(['article']), scrollTop: 0 },
@@ -66,17 +77,18 @@ function makeDocument ({ headerHeight = null, fragment = null } = {}) {
   }
 }
 
-function sandbox ({ href, headerHeight = null, fragment = null, fetchImpl = null } = {}) {
+function sandbox ({ href, headerHeight = null, fragment = null, fetchImpl = null, media = null, ResizeObserver = null, timer = null } = {}) {
   const calls = { assign: [], replace: [], pushState: [], fetch: [], scroll: [] }
   const u = new URL(href)
+  const docOpts = { headerHeight, fragment, media }
   const ctx = {
-    document: makeDocument({ headerHeight, fragment }),
+    document: makeDocument(docOpts),
     URL,
     console: { warn () {}, log () {} },
-    setTimeout,
-    clearTimeout,
+    setTimeout: timer ? timer.setTimeout : setTimeout,
+    clearTimeout: timer ? timer.clearTimeout : clearTimeout,
     requestAnimationFrame: (fn) => fn(),
-    DOMParser: class { parseFromString () { return makeDocument({ headerHeight, fragment }) } },
+    DOMParser: class { parseFromString () { return makeDocument(docOpts) } },
     fetch: fetchImpl || (async (url) => {
       calls.fetch.push(String(url))
       return { ok: true, redirected: false, url, text: async () => '<html></html>' }
@@ -93,6 +105,7 @@ function sandbox ({ href, headerHeight = null, fragment = null, fetchImpl = null
     },
     UiBus: { events: { emit () {}, on () {} } },
   }
+  if (ResizeObserver) ctx.ResizeObserver = ResizeObserver
   ctx.window = ctx
   ctx.location = {
     href: u.href,
@@ -153,5 +166,128 @@ describe('hash-only history and fragment commit', () => {
     await SoftNav.navigate('http://hub.test/docs/home/news/')
     assert.equal(calls.fetch.length, 1)
     assert.deepEqual(calls.scroll, [[0, 0]])
+  })
+})
+
+describe('fragment reanchor while media loads', () => {
+  const REANCHOR_MS = Number((SRC.match(/var FRAGMENT_REANCHOR_MS = (\d+)/) || [])[1])
+
+  function listenNode () {
+    const listeners = {}
+    return {
+      listeners,
+      addEventListener (type, fn) { (listeners[type] = listeners[type] || []).push(fn) },
+      removeEventListener (type, fn) {
+        listeners[type] = (listeners[type] || []).filter((item) => item !== fn)
+      },
+    }
+  }
+
+  function fakeClock () {
+    const queued = []
+    return {
+      queued,
+      setTimeout (fn, ms) {
+        const id = queued.push({ fn, ms, cleared: false }) - 1
+        return id
+      },
+      clearTimeout (id) {
+        if (queued[id]) queued[id].cleared = true
+      },
+    }
+  }
+
+  function world ({ rectTop = 500 } = {}) {
+    const img = listenNode()
+    const svg = listenNode()
+    const pos = { top: rectTop }
+    let ro = null
+    class RO {
+      constructor (cb) { this.cb = cb; ro = this }
+      observe () {}
+      disconnect () { this.dead = true }
+    }
+    const timer = fakeClock()
+    const box = sandbox({
+      href: 'http://hub.test/docs/home/',
+      headerHeight: 113,
+      fragment: {
+        id: '_latest',
+        getBoundingClientRect: () => ({ top: pos.top, bottom: pos.top + 20 }),
+      },
+      media: [img, svg],
+      ResizeObserver: RO,
+      timer,
+    })
+    return { img, svg, pos, ro: () => ro, timer, ...box }
+  }
+
+  it('re-aligns on image load, themed-svg error, and resize, and ignores its own scroll', async () => {
+    assert.equal(REANCHOR_MS, 2000)
+    const w = world()
+    await w.SoftNav.navigate('http://hub.test/docs/home/news/#_latest')
+    const first = 500 - 113 - FRAGMENT_PAD
+    assert.deepEqual(w.calls.scroll, [[0, first]])
+    assert.equal(w.timer.queued[0].ms, REANCHOR_MS)
+    w.pos.top = 640
+    w.img.listeners.load[0]()
+    assert.equal(w.calls.scroll.length, 2)
+    assert.equal(w.calls.scroll[1][1], 640 - 113 - FRAGMENT_PAD)
+    w.ctx.pageYOffset = w.calls.scroll[1][1]
+    w.winListeners.scroll[0]()
+    w.pos.top = 700
+    w.svg.listeners.error[0]()
+    assert.equal(w.calls.scroll.length, 3)
+    w.ro().cb()
+    assert.ok(w.calls.scroll.length >= 3)
+    const loadAfter = w.img.listeners.load[0]
+    const resizeAfter = w.ro().cb
+    w.winListeners.wheel[0]()
+    const frozen = w.calls.scroll.length
+    w.pos.top = 900
+    loadAfter()
+    resizeAfter()
+    assert.equal(w.calls.scroll.length, frozen)
+    assert.equal(w.ro().dead, true)
+  })
+
+  it('cancels on touch, page, and arrow keys, not on space in a field, and stops at the bound', async () => {
+    const w = world()
+    await w.SoftNav.navigate('http://hub.test/docs/home/news/#_latest')
+    w.winListeners.keydown[0]({ key: ' ', target: { tagName: 'INPUT' } })
+    w.pos.top = 560
+    w.img.listeners.load[0]()
+    assert.equal(w.calls.scroll.length, 2)
+    const load = w.img.listeners.load[0]
+    w.winListeners.keydown[0]({ key: 'ArrowDown', target: { tagName: 'BODY' } })
+    w.pos.top = 620
+    load()
+    assert.equal(w.calls.scroll.length, 2)
+
+    const touch = world()
+    await touch.SoftNav.navigate('http://hub.test/docs/home/news/#_latest')
+    const svgLoad = touch.svg.listeners.load[0]
+    touch.winListeners.touchmove[0]()
+    touch.pos.top = 640
+    svgLoad()
+    assert.equal(touch.calls.scroll.length, 1)
+
+    const page = world()
+    await page.SoftNav.navigate('http://hub.test/docs/home/news/#_latest')
+    const pageError = page.img.listeners.error[0]
+    page.winListeners.keydown[0]({ key: 'PageDown', target: { tagName: 'BODY' } })
+    page.pos.top = 640
+    pageError()
+    assert.equal(page.calls.scroll.length, 1)
+
+    const bounded = world()
+    await bounded.SoftNav.navigate('http://hub.test/docs/home/news/#_latest')
+    const boundedLoad = bounded.img.listeners.load[0]
+    const boundedResize = bounded.ro().cb
+    bounded.timer.queued[0].fn()
+    bounded.pos.top = 640
+    boundedLoad()
+    boundedResize()
+    assert.equal(bounded.calls.scroll.length, 1)
   })
 })
