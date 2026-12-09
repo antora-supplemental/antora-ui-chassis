@@ -1,5 +1,9 @@
 = Changelog
 
+== 0.1.11 — 2026-12-08
+
+* **Dependency pin:** `@antora-supplemental/soft-nav` resolves to git tag `soft-nav-v0.1.10`. Coordinates in-page `pushState` routes and `popstate` claims over `UiBus` (`nav:route` and `nav:popstate`).
+
 == 0.1.10 — 2026-12-06
 
 * **Dependency pin:** `@antora-supplemental/soft-nav` resolves to git tag `soft-nav-v0.1.9`. A soft navigation to a deep heading keeps the re-anchor watch armed when the page uses smooth scrolling, so late image layout still lines the heading up under the sticky header.
