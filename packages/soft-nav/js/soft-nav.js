@@ -871,9 +871,24 @@
   }, true)
 
   currentRoute = documentRoute(window.location.href)
-  window.addEventListener('popstate', function () {
+
+  if (global.UiBus && global.UiBus.events && typeof global.UiBus.events.on === 'function') {
+    global.UiBus.events.on('nav:route', function (detail) {
+      if (detail && detail.url) rememberRoute(detail.url)
+    })
+  }
+
+  window.addEventListener('popstate', function (ev) {
     // Same document, hash only: leave scrolling to the browser and the theme jumper.
     if (documentRoute(window.location.href) === currentRoute) return
+    if (global.UiBus && global.UiBus.events && typeof global.UiBus.events.emit === 'function') {
+      var claim = { url: window.location.href, state: ev && ev.state, handled: false }
+      global.UiBus.events.emit('nav:popstate', claim)
+      if (claim.handled) {
+        rememberRoute(claim.url)
+        return
+      }
+    }
     navigate(window.location.href, false)
   })
 

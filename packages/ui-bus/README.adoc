@@ -38,6 +38,8 @@ Bus.state.watch('page.url', trackPageView)
 |===
 | Name | Published by
 
-| events `nav:before`, `nav:loaded`, `nav:failed` | `soft-nav`
+| events `nav:before`, `nav:loaded`, `nav:failed`, `nav:popstate` | `soft-nav`
+| event `nav:route` | in-page apps (e.g. `antora-glossary`)
+| state `nav.transient` | in-page apps / `site-nav-tree`
 | state `page.context`, `page.url`, `page.title`, `page.component.name`, `page.component.title`, `page.version.name`, `page.version.display`, `page.scopeLabel` | `page-state`
 |===

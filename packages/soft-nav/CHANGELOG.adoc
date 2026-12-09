@@ -1,5 +1,9 @@
 = Changelog
 
+== 0.2.7 - 2026-12-08
+
+* **Feature: coordinate in-page `pushState` routes on `UiBus`.** Listens to `nav:route` to update SoftNav's `currentRoute` (so hash jumps inside an in-page route do not reload) and emits `nav:popstate` before fetching on browser Back/Forward so an active in-page app can claim the URL without a page swap.
+
 == 0.2.6 - 2026-12-06
 
 * **Fix: a smooth page scroll canceled fragment re-alignment.** `html { scroll-behavior: smooth }` animated SoftNav's `scrollTo`, and those scroll events looked like the reader had moved, so the two-second watch stopped. Fragment scrolls are instant, and scroll events from that write are ignored. Wheel, touch, and page, arrow, or space keys still cancel it. A layout change inside the window still pulls the heading back under the header.
