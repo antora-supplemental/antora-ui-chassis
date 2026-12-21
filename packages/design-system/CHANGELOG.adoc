@@ -1,0 +1,5 @@
+= Changelog (`@antora-supplemental/design-system`)
+
+== 0.1.0 (2026-12-21)
+
+* Initial release: zero-dependency KDL and JSON parser, `--cs-*` / `--valentus-*` / `--hybrid-*` CSS compiler, admonition-preservation guard, unsafe CSS rejection, HTTP/file loading with optional offline fallback and SHA-256 verification, and idempotent `head-styles`/`head-meta` stylesheet link injection.

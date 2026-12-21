@@ -1,0 +1,45 @@
+{
+  "name": "@antora-supplemental/design-system",
+  "version": "0.1.0",
+  "antoraRegistry": {
+    "title": "Design System",
+    "antora": "3",
+    "provides": {
+      "design-system-tokens": "0.1"
+    }
+  },
+  "description": "Pulls a machine-readable /.well-known/design-system.kdl (or .json) spec into an Antora 3 build and compiles --cs-*, --valentus-*, and --hybrid-* CSS custom properties without overriding admonition semantics.",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./lib": "./lib/index.js",
+    "./parser": "./lib/parser.js",
+    "./compile-css": "./lib/compile-css.js"
+  },
+  "files": [
+    "lib",
+    "test",
+    "ui-component.json5",
+    "README.adoc",
+    "CHANGELOG.adoc"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "antora",
+    "antora-ui",
+    "antora-extension",
+    "design-system",
+    "design-tokens",
+    "kdl",
+    "theme",
+    "chassis"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/antora-supplemental/antora-ui-chassis.git",
+    "directory": "packages/design-system"
+  }
+}

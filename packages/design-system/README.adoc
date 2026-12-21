@@ -1,0 +1,30 @@
+= Design System (`packages/design-system`)
+
+Antora 3 extension that pulls a machine-readable `/.well-known/design-system.kdl` (or `.json`) specification from a core site (or local path) and compiles `--cs-*`, `--valentus-*`, and `--hybrid-*` CSS custom properties during `uiLoaded`.
+
+This keeps documentation hub CI/deployments decoupled from the marketing site build while automatically inheriting brand colors, typography, and radii. Admonition semantics (`--cs-admonition-*`, `--valentus-admonition-*`) remain protected by default (`preserve-admonition-semantics #true`).
+
+== Usage
+
+[source,yaml]
+----
+antora:
+  extensions:
+    - require: '@antora-supplemental/design-system'
+      source: https://devcentr.org/.well-known/design-system.kdl
+      fallback: ./design-system.kdl   # optional offline fallback
+      sha256: <optional-hex-digest>   # optional integrity pin
+      strict: false                   # default true unless fallback is set
+      output_path: css/design-system.css
+----
+
+== Spec format (`design-system.kdl`)
+
+See `dev-centr/devcentr.org` `public/.well-known/design-system.kdl` for a live example defining `meta`, `typography`, `shape`, `scheme "light"`, `scheme "dark"`, `surface "antora"`, and `surface "wiki"`.
+
+== Tests
+
+[source,sh]
+----
+node --test test/*.test.js
+----

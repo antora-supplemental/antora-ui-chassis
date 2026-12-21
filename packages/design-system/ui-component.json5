@@ -1,0 +1,15 @@
+{
+  id: "design-system",
+  name: "Design System",
+  version: "0.1.0",
+  type: "ui-chassis-component",
+  description: "Fetches a structured /.well-known/design-system.kdl (or .json) file and compiles --cs-*, --valentus-*, and --hybrid-* custom properties for Antora sites without touching admonition semantics.",
+  layer: "paint",
+  slots: {
+    head: {
+      stylesheets: ["css/design-system.css"],
+      after: ["css/color-scheme.css", "css/site.css"],
+    },
+  },
+  partials: [],
+}

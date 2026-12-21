@@ -223,6 +223,26 @@
         "gitPath": "github:antora-supplemental/antora-ui-chassis#asset-fingerprint-v0.1.0&path:packages/asset-fingerprint",
         "productTopic": "asset-fingerprint"
       }
+    },
+    {
+      "id": "design-system",
+      "name": "Design System",
+      "version": "0.1.0",
+      "type": "playbook-extension",
+      "layer": "paint",
+      "description": "Pulls a structured /.well-known/design-system.kdl (or .json) spec into Antora 3 and compiles --cs-*, --valentus-*, and --hybrid-* CSS custom properties without overriding admonition semantics.",
+      "repository": "https://github.com/antora-supplemental/antora-ui-chassis",
+      "manifestPath": "packages/design-system/package.json",
+      "modulePath": "packages/design-system",
+      "requires": [],
+      "recommends": [
+        "color-scheme"
+      ],
+      "conflicts": [],
+      "install": {
+        "gitPath": "github:antora-supplemental/antora-ui-chassis#design-system-v0.1.0&path:packages/design-system",
+        "productTopic": "design-system"
+      }
     }
   ],
   "recipes": []
