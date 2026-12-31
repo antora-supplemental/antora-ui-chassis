@@ -1,5 +1,11 @@
 = Changelog
 
+== 0.1.6 - 2026-12-31
+
+* **Fix: hitching and desynced widgets during light/dark switches.** The default `transition: css` mode applied a universal `transition:` rule across `*, *::before, *::after`, spawning 480+ simultaneous main-thread paint animations (120–174 ms frame freezes in Chromium) and stripping the class at 300 ms while components with permanent CSS transitions (140–250 ms) finished at different speeds. The default `transition` is now `none`, backed by atomic single-frame suppression (`html.light-dark-mode-switching` sets `transition: none !important` outside `prefers-reduced-motion`, flushes layout once, and removes the class in `finally`), so every surface switches in the exact same frame with zero paint animations, preserved `:hover`, and intact interactive transitions afterward.
+* `transition: css` (`html.light-dark-mode-animating`, timeout bumped from 300 ms to 450 ms) and `transition: view` (`html.light-dark-mode-vt`) remain available as explicit opt-ins.
+* Silent resyncs and reduced-motion flips now also run through the atomic `light-dark-mode-switching` suppression when the resolved scheme flips, while no-op applies skip layout flushes.
+
 == 0.1.5 - 2026-12-05
 
 * **Fix: a restored or refocused page kept the theme it was frozen with.** After another page or tab wrote `antora-theme-mode`, `pageshow` (including the back-forward cache), becoming visible, and window focus reapplied the theme only while the mode was `system`, so a saved light or dark choice stayed on screen. Those events, and a `storage` event for that key, read the saved override again (expiry included) and apply it without a view transition or cross-fade when the painted theme differs. The toggle label and `aria` state follow. A hidden document, or one entering the back-forward cache, still ignores a spurious `prefers-color-scheme` change, so that change cannot clear the saved choice.

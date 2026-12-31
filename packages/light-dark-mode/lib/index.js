@@ -61,12 +61,12 @@ function attrJson (value) {
   return JSON.stringify(value).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
-const TRANSITIONS = ['css', 'view', 'none']
+const TRANSITIONS = ['none', 'css', 'view']
 
-/** Switch animation: css (default, page stays interactive), view (root View Transition) or none. */
+/** Switch animation: none (default, atomic one-frame swap), css (opt-in cross-fade) or view (opt-in root View Transition). */
 function transitionOf (config) {
-  const v = config.transition === undefined || config.transition === null ? 'css' : String(config.transition)
-  if (!TRANSITIONS.includes(v)) throw new Error(`light-dark-mode: transition must be css, view or none, got '${v}'`)
+  const v = config.transition === undefined || config.transition === null ? 'none' : String(config.transition)
+  if (!TRANSITIONS.includes(v)) throw new Error(`light-dark-mode: transition must be none, css or view, got '${v}'`)
   return v
 }
 
@@ -149,7 +149,7 @@ function injectFooter (uiCatalog, config = {}) {
   const toggle = config.toggle === 'placed' ? 'placed' : 'auto'
   const where = placementOf(config)
   const transition = transitionOf(config)
-  const transitionAttr = transition === 'css' ? '' : ` data-light-dark-mode-transition="${transition}"`
+  const transitionAttr = transition === 'none' ? '' : ` data-light-dark-mode-transition="${transition}"`
   const tag = `<script src="{{{uiRootPath}}}/js/light-dark-mode.js" data-light-dark-mode-toggle="${toggle}" data-light-dark-mode-placement="${where}" data-light-dark-mode-labels='${attrJson(labelsOf(config))}'${transitionAttr} defer></script>`
   return insertFooterTag(uiCatalog, tag, ['js/color-scheme.js', 'ui-bus.js', 'site.js'])
 }

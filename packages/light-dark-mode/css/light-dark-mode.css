@@ -1,13 +1,22 @@
 /* @antora-supplemental/light-dark-mode: switch transition. No colors.
  *
- * By default the runtime sets html.light-dark-mode-animating for ~300ms and
- * the colors cross-fade with CSS transitions, so the page (and the toggle's
- * :hover) stays interactive. With transition: view it uses a root View
- * Transition instead (html.light-dark-mode-vt while one runs); the browser
- * freezes hit-testing for the whole document during it. Extensions follow the
- * color-scheme tokens or html.dark-theme and never animate the switch
- * themselves.
+ * By default (transition: none) the runtime adds html.light-dark-mode-switching
+ * around the theme flip to suppress per-widget paint transitions for one frame,
+ * so the whole page swaps atomically without hitching, desynced widgets, or
+ * dropping :hover/clicks. With transition: css it sets
+ * html.light-dark-mode-animating for ~450ms to cross-fade colors (can hitch on
+ * large DOMs). With transition: view it uses a root View Transition instead
+ * (html.light-dark-mode-vt while one runs); the browser freezes hit-testing
+ * for the whole document during it. Extensions follow the color-scheme tokens
+ * or html.dark-theme and never animate the switch themselves.
  */
+html.light-dark-mode-switching,
+html.light-dark-mode-switching *,
+html.light-dark-mode-switching *::before,
+html.light-dark-mode-switching *::after {
+  transition: none !important;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   html.light-dark-mode-animating,
   html.light-dark-mode-animating *,

@@ -64,17 +64,20 @@ describe('Antora extension', () => {
 
 describe('transition option', () => {
   const { transitionOf } = require('../lib/index.js')
-  it('is css by default and only adds the attribute for view or none', () => {
-    assert.equal(transitionOf({}), 'css')
+  it('is none by default and only adds the attribute for css or view', () => {
+    assert.equal(transitionOf({}), 'none')
     const c = catalog({ 'head-meta': '<meta x>', 'footer-scripts': '<script src="site.js"></script>' })
     assert.ok(ensureLightDarkMode(c, '_', {}))
     assert.doesNotMatch(c.partial('footer-scripts'), /data-light-dark-mode-transition/)
+    const css = catalog({ 'head-meta': '<meta x>', 'footer-scripts': '<script src="site.js"></script>' })
+    assert.ok(ensureLightDarkMode(css, '_', { transition: 'css' }))
+    assert.match(css.partial('footer-scripts'), /data-light-dark-mode-labels='[^']*' data-light-dark-mode-transition="css" defer/)
     const v = catalog({ 'head-meta': '<meta x>', 'footer-scripts': '<script src="site.js"></script>' })
     assert.ok(ensureLightDarkMode(v, '_', { transition: 'view' }))
     assert.match(v.partial('footer-scripts'), /data-light-dark-mode-labels='[^']*' data-light-dark-mode-transition="view" defer/)
   })
   it('rejects unknown values', () => {
-    assert.throws(() => transitionOf({ transition: 'spin' }), /transition must be css, view or none/)
+    assert.throws(() => transitionOf({ transition: 'spin' }), /transition must be none, css or view/)
   })
 })
 
@@ -192,8 +195,17 @@ describe('switch animation', () => {
     s.ctx.LightDarkMode.toggle()
     return { s, seen }
   }
-  it('defaults to the CSS cross-fade, never a root View Transition (keeps the toggle hoverable and clickable)', () => {
+  it('defaults to atomic instant switch with light-dark-mode-switching suppression (no VT, no paint storm)', () => {
     const { s, seen } = toggled({})
+    assert.equal(s.ctx.LightDarkMode.transition(), 'none')
+    assert.deepEqual(s.transitions, [])
+    assert.ok(seen.has('light-dark-mode-switching'))
+    assert.ok(!s.classes.has('light-dark-mode-switching'))
+    assert.ok(!seen.has('light-dark-mode-animating') && !seen.has('light-dark-mode-vt'))
+    assert.ok(s.classes.has('dark-theme'))
+  })
+  it('transition=css opts into the CSS cross-fade', () => {
+    const { s, seen } = toggled({ transition: 'css' })
     assert.equal(s.ctx.LightDarkMode.transition(), 'css')
     assert.deepEqual(s.transitions, [])
     assert.ok(seen.has('light-dark-mode-animating'))
@@ -207,15 +219,17 @@ describe('switch animation', () => {
     assert.ok(seen.has('light-dark-mode-vt'))
     assert.ok(s.classes.has('dark-theme'))
   })
-  it('transition=none switches instantly', () => {
+  it('transition=none switches atomically with light-dark-mode-switching suppression', () => {
     const { s, seen } = toggled({ transition: 'none' })
     assert.deepEqual(s.transitions, [])
+    assert.ok(seen.has('light-dark-mode-switching'))
+    assert.ok(!s.classes.has('light-dark-mode-switching'))
     assert.ok(!seen.has('light-dark-mode-animating') && !seen.has('light-dark-mode-vt'))
     assert.ok(s.classes.has('dark-theme'))
   })
   it('ignores an unknown transition value', () => {
     const { s } = toggled({ transition: 'spin' })
-    assert.equal(s.ctx.LightDarkMode.transition(), 'css')
+    assert.equal(s.ctx.LightDarkMode.transition(), 'none')
   })
 })
 
@@ -444,6 +458,7 @@ describe('saved theme resync', () => {
     assert.deepEqual(s.transitions, [])
     assert.equal(s.classes.has('light-dark-mode-animating'), false)
     assert.equal(s.classes.has('light-dark-mode-vt'), false)
+    assert.equal(s.classes.has('light-dark-mode-switching'), false)
   }
 
   it('pageshow persisted with a changed stored override applies it silently', () => {
